@@ -336,15 +336,15 @@ def make_handler(root, args, state):
                     wait = due(t["ms"]) - time.monotonic()
                     if drop is not None and time.monotonic() + max(wait, 0) >= drop:
                         time.sleep(max(drop - time.monotonic(), 0))
-                        # A reset, which clients report as an error (a
-                        # close some take for the end of a chunked body).
-                        # close() waits for rfile and wfile to let go of
-                        # the socket; the descriptor closes now.
+                        # Start a chunk and close without finishing it: every
+                        # HTTP client (including Apple's NSURLSession, which
+                        # treats a clean boundary FIN as EOF and intermittently
+                        # stalls on a bare TCP RST until its idle timeout)
+                        # reports an immediate transport error without stray
+                        # payload bytes.
+                        self.wfile.write(b"10\r\n")
+                        self.wfile.flush()
                         self.close_connection = True
-                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
-                                                   struct.pack("ii", 1, 0))
-                        # os.close() does not close Winsock sockets.
-                        socket.close(self.connection.detach())
                         return
                     if wait > 0:
                         time.sleep(wait)

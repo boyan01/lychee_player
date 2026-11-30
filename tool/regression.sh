@@ -12,8 +12,8 @@
 #                                 # (clang; LLVM_COV, LLVM_PROFDATA)
 #   MEDIA_DIR=... tool/regression.sh
 #   NO_HW=1 tool/regression.sh    # Software decoding only (CI runners)
-#   NULL_AUDIO=1 tool/regression.sh # The two realtime cases requiring audio
-#                                 # use a threaded silent device (no sound card)
+#   NULL_AUDIO=1 tool/regression.sh # Realtime cases use a threaded silent
+#                                 # device (no sound card, e.g. Windows CI)
 #   REALTIME_ADVISORY=1 tool/regression.sh  # The realtime cases' drift,
 #                                 # glitches and drops only warn (CI's VMs)
 #   ONLY='seek-* rate-2x' tool/regression.sh   # Only cases matching a glob
@@ -934,7 +934,11 @@ check() {
     hw=0
     set -- --no-hw "$@"
   fi
-  [ "${realtime:-0}" = 1 ] || set -- --virtual-time "$@"
+  if [ "${realtime:-0}" = 1 ]; then
+    [ "${NULL_AUDIO:-0}" = 1 ] && set -- --null-audio "$@"
+  else
+    set -- --virtual-time "$@"
+  fi
   local out status summary problems="" advisory="" start=$SECONDS
   out="$("$cli" "$@" 2>&1)"
   status=$?
@@ -982,7 +986,11 @@ expect() {
   while [ "$1" != -- ]; do patterns+=("$1"); shift; done
   shift
   [ "${NO_HW:-0}" = 1 ] && set -- --no-hw "$@"
-  [ "${realtime:-0}" = 1 ] || set -- --virtual-time "$@"
+  if [ "${realtime:-0}" = 1 ]; then
+    [ "${NULL_AUDIO:-0}" = 1 ] && set -- --null-audio "$@"
+  else
+    set -- --virtual-time "$@"
+  fi
   out="$("$cli" "$@" 2>&1)"
   status=$?
   out="${out//$'\r'/}"
@@ -1028,7 +1036,11 @@ frames() {
   while [ "$1" != -- ]; do snapshots+=(--frame-ppm "$1:$dir/$1.ppm"); shift; done
   shift
   [ "${NO_HW:-0}" = 1 ] && set -- --no-hw "$@"
-  [ "${realtime:-0}" = 1 ] || set -- --virtual-time "$@"
+  if [ "${realtime:-0}" = 1 ]; then
+    [ "${NULL_AUDIO:-0}" = 1 ] && set -- --null-audio "$@"
+  else
+    set -- --virtual-time "$@"
+  fi
   out="$("$cli" "$@" "${snapshots[@]}" "$file" 2>&1)"
   status=$?
   out="${out//$'\r'/}"
@@ -1551,10 +1563,12 @@ par expect audio-drain "audio tail: ended [0-9]{1,5} us after playout" \
   "summary: state=ended position=8\.000s" -- "$media/audio_float.wav"
 # Pause just before the buffered tail plays. The CLI exits on ENDED, so
 # the resume must still happen at the paused position, with no rewind.
-realtime=1 seq_ expect audio-pause-drain "^pause at 7\.9[0-9]{2}s$" \
+# Virtual time ticks in exact 2 ms steps (--refresh 500) so the pause lands
+# inside the tail deterministically even on loaded CI runners.
+par expect audio-pause-drain "^pause at 7\.9[0-9]{2}s$" \
   "^play at 7\.9[0-9]{2}s$" "event: playing 0" "event: state ended" \
   "<=0 seek to 0 us" "summary: state=ended position=8\.000s .*seeks=1 " -- \
-  --null-audio --refresh 500 --start 7 --pause 0.984 0.35 --seconds 2.5 \
+  --refresh 500 --start 7 --pause 0.984 0.35 --seconds 2.5 \
   "$media/audio_float.wav"
 
 # Playback rate. Drift (position vs. wall clock times the rate) stays small
@@ -1989,9 +2003,10 @@ if [ "$windows" = 1 ] && [ "${NO_FFMPEG:-0}" = 1 ]; then
     "summary: state=ready .*hw=0 .*rendered=(28[7-9]|29[0-9]|300) dropped=([0-9]|1[0-3]) .*backward_jumps=0 .*stalls=0" -- \
     --no-hw --live --live-stall 4 0.5 "$media/live_hevc.mp4"
 fi
-# This one checks the latency set; live-h264 holds drops at zero. A
-# hosted runner drops a few frames here (6 of 25 CI runs, 2026-11-07).
-par expect live-latency "$live_ok" "summary: .*dropped=[0-3] .*live_vbuf=0\.(2[5-9]|30)[0-9]s" -- \
+# This one checks the latency set; live-h264 holds drops at zero. Hosted
+# runners drop a few frames under software decoding, so keep the buffer
+# check strict and run it out of the parallel pool.
+seq_ expect live-latency "$live_ok" "summary: .*dropped=([0-9]|1[0-5]) .*live_vbuf=0\.(2[5-9]|30)[0-9]s" -- \
   --live --latency 300 "$media/live_h264.mp4"
 # The new decoder starts at the next keyframe: the packets before it count
 # as dropped. A software decoder has nothing to recover and is not rebuilt.
