@@ -287,6 +287,7 @@ struct D3D11VideoProcessor::OutputPool {
   UINT width = 0;
   UINT height = 0;
   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+  UINT misc_flags = 0;
   // Soonest reusable first.
   std::deque<std::unique_ptr<Output>> idle;
 
@@ -294,7 +295,8 @@ struct D3D11VideoProcessor::OutputPool {
     D3D11_TEXTURE2D_DESC desc = {};
     output->texture->GetDesc(&desc);
     std::lock_guard<std::mutex> lock(mutex);
-    if (desc.Width == width && desc.Height == height && desc.Format == format) {
+    if (desc.Width == width && desc.Height == height && desc.Format == format &&
+        desc.MiscFlags == misc_flags) {
       output->reusable = MonotonicMicros() + (output->shown ? kReuseDelay : 0);
       // Kept in order of |reusable|.
       auto it = idle.end();
@@ -325,7 +327,7 @@ D3D11VideoProcessor& D3D11VideoProcessor::operator=(
 
 bool D3D11VideoProcessor::SetUp(ID3D11Device* device) {
   if (device == device_.Get()) {
-    return video_device_ && video_context_ && completion_;
+    return completion_ != nullptr;
   }
   // Frames out on the old device keep its pool until they are released.
   *this = D3D11VideoProcessor();
@@ -334,6 +336,10 @@ bool D3D11VideoProcessor::SetUp(ID3D11Device* device) {
   pool_ = std::make_shared<OutputPool>();
   pixels_ = std::make_shared<PixelPool>();
   D3D11_QUERY_DESC query = {D3D11_QUERY_EVENT, 0};
+  // WARP and some basic display adapters lack ID3D11VideoDevice; keep them
+  // optional so the D3D11 NV12 shader path can still run.
+  device_.As(&video_device_);
+  context_.As(&video_context_);
   context_.As(&video_context1_);
   ComPtr<ID3D11Device5> device5;
   if (SUCCEEDED(device_.As(&device5)) && SUCCEEDED(context_.As(&context4_)) &&
@@ -344,9 +350,13 @@ bool D3D11VideoProcessor::SetUp(ID3D11Device* device) {
   if (!fence_event_) {
     fence_.Reset();
   }
-  return SUCCEEDED(device_.As(&video_device_)) &&
-         SUCCEEDED(context_.As(&video_context_)) &&
-         SUCCEEDED(device_->CreateQuery(&query, &completion_));
+  const HRESULT hr = device_->CreateQuery(&query, &completion_);
+  if (FAILED(hr)) {
+    LOGW("CreateQuery(D3D11_QUERY_EVENT) failed: 0x%08lx",
+         static_cast<unsigned long>(hr));
+    return false;
+  }
+  return true;
 }
 
 std::unique_ptr<D3D11VideoProcessor::Output> D3D11VideoProcessor::TakeOutput(
@@ -357,7 +367,7 @@ std::unique_ptr<D3D11VideoProcessor::Output> D3D11VideoProcessor::TakeOutput(
   {
     std::lock_guard<std::mutex> lock(pool_->mutex);
     if (desc.Width != pool_->width || desc.Height != pool_->height ||
-        desc.Format != pool_->format) {
+        desc.Format != pool_->format || desc.MiscFlags != pool_->misc_flags) {
       for (auto& output : pool_->idle) {
         unused.push_back(std::move(output));
       }
@@ -365,6 +375,7 @@ std::unique_ptr<D3D11VideoProcessor::Output> D3D11VideoProcessor::TakeOutput(
       pool_->width = desc.Width;
       pool_->height = desc.Height;
       pool_->format = desc.Format;
+      pool_->misc_flags = desc.MiscFlags;
     }
     const int64_t now = MonotonicMicros();
     auto& idle = pool_->idle;
@@ -395,7 +406,10 @@ std::unique_ptr<D3D11VideoProcessor::Output> D3D11VideoProcessor::TakeOutput(
     return reused;
   }
   auto output = std::make_unique<Output>();
-  if (FAILED(device_->CreateTexture2D(&desc, nullptr, &output->texture))) {
+  const HRESULT hr = device_->CreateTexture2D(&desc, nullptr, &output->texture);
+  if (FAILED(hr)) {
+    LOGW("cannot create %ux%u output texture (misc=0x%x): 0x%08lx", desc.Width,
+         desc.Height, desc.MiscFlags, static_cast<unsigned long>(hr));
     return nullptr;
   }
   LOGD("new %ux%u output texture", desc.Width, desc.Height);
@@ -408,7 +422,8 @@ std::shared_ptr<VideoFrame> D3D11VideoProcessor::Convert(
     int width,
     int height,
     DXGI_COLOR_SPACE_TYPE color_space,
-    bool hdr_output) {
+    bool hdr_output,
+    bool shared) {
   ComPtr<ID3D11Device> device;
   texture->GetDevice(&device);
   if (!SetUp(device.Get()) || FAILED(device_->GetDeviceRemovedReason())) {
@@ -445,7 +460,7 @@ std::shared_ptr<VideoFrame> D3D11VideoProcessor::Convert(
   target.SampleDesc.Count = 1;
   target.Usage = D3D11_USAGE_DEFAULT;
   target.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-  target.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+  target.MiscFlags = shared ? D3D11_RESOURCE_MISC_SHARED : 0;
   std::unique_ptr<Output> output = TakeOutput(target);
   if (!output) {
     return nullptr;
@@ -543,6 +558,9 @@ bool D3D11VideoProcessor::Blt(ID3D11Texture2D* texture,
                               UINT output_height,
                               DXGI_COLOR_SPACE_TYPE input_space,
                               DXGI_COLOR_SPACE_TYPE output_space) {
+  if (!video_device_ || !video_context_) {
+    return false;
+  }
   D3D11_TEXTURE2D_DESC output_texture_desc = {};
   output->texture->GetDesc(&output_texture_desc);
   if (!processor_ || format != input_format_ ||

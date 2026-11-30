@@ -48,7 +48,8 @@ class D3D11VideoProcessor {
                                       int width,
                                       int height,
                                       DXGI_COLOR_SPACE_TYPE color_space,
-                                      bool hdr_output = false);
+                                      bool hdr_output = false,
+                                      bool shared = true);
 
   // A kCpuBgra copy of |frame|, a frame from Convert(), for callers that
   // cannot open textures. Null on failure.

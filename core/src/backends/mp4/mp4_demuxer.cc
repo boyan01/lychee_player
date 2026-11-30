@@ -1753,7 +1753,11 @@ bool Mp4Demuxer::ParseMoof(const uint8_t* data,
         if (summary->start == kNoTimestamp || sample.dts < summary->start) {
           summary->start = sample.dts;
         }
-        summary->end = std::max(summary->end, sample.pts() + sample.duration);
+        const int64_t sample_end =
+            Rescale(dts + composition + duration - track.media_time,
+                    track.timescale) +
+            track.empty;
+        summary->end = std::max(summary->end, sample_end);
         if (sync && index == static_cast<size_t>(seek_track_) &&
             summary->sync_time == kNoTimestamp) {
           summary->sync_time = sample.pts();

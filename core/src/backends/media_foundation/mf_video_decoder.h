@@ -4,6 +4,7 @@
 #include <d3d11.h>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "backends/media_foundation/mf_common.h"
@@ -49,9 +50,14 @@ class MFVideoDecoder : public VideoDecoder {
   // errors.
   bool Drain(const OutputCallback& output);
   std::shared_ptr<VideoFrame> CreateFrame(IMFSample* sample);
+  // Converts a software decoder's CPU sample directly to kCpuBgra without
+  // routing through D3D11 (needed on WARP/headless hosts and faster on CPU).
+  std::shared_ptr<VideoFrame> ConvertCpu(IMFSample* sample);
   // Copies a software decoder's output into |upload_|.
   bool Upload(IMFSample* sample);
   bool DeviceLost();
+
+  struct CpuPixelPool;
 
   const VideoDevice device_;
   const bool hardware_;
@@ -64,6 +70,7 @@ class MFVideoDecoder : public VideoDecoder {
   Microsoft::WRL::ComPtr<IMFDXGIDeviceManager> device_manager_;
   Microsoft::WRL::ComPtr<IMFTransform> decoder_;
   D3D11VideoProcessor processor_;
+  std::shared_ptr<CpuPixelPool> cpu_pixels_;
   // Software decoding: what the decoder's output is copied into.
   Microsoft::WRL::ComPtr<ID3D11Texture2D> upload_;
   // Software decoding: the sample the decoder writes into, reused while

@@ -7,6 +7,8 @@
 #include <wmcodecdsp.h>
 
 #include <algorithm>
+#include <cmath>
+#include <mutex>
 
 #include "backends/media_foundation/mf_codec_private.h"
 #include "base/log.h"
@@ -18,6 +20,291 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr int kMaxConsecutiveErrors = 10;
+constexpr size_t kMaxIdleCpuBuffers = 8;
+
+inline uint8_t ClampByte(int value) {
+  return static_cast<uint8_t>(std::clamp(value, 0, 255));
+}
+
+inline uint8_t FloatToByte(float value) {
+  return static_cast<uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+bool IsFullRange(DXGI_COLOR_SPACE_TYPE color_space) {
+  return color_space == DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601 ||
+         color_space == DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709 ||
+         color_space == DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020 ||
+         color_space == DXGI_COLOR_SPACE_YCBCR_FULL_GHLG_TOPLEFT_P2020;
+}
+
+bool IsPqColorSpace(DXGI_COLOR_SPACE_TYPE color_space) {
+  return color_space == DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020 ||
+         color_space == DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_TOPLEFT_P2020;
+}
+
+bool IsHlgColorSpace(DXGI_COLOR_SPACE_TYPE color_space) {
+  return color_space == DXGI_COLOR_SPACE_YCBCR_STUDIO_GHLG_TOPLEFT_P2020 ||
+         color_space == DXGI_COLOR_SPACE_YCBCR_FULL_GHLG_TOPLEFT_P2020;
+}
+
+bool IsBt2020ColorSpace(DXGI_COLOR_SPACE_TYPE color_space) {
+  return IsPqColorSpace(color_space) || IsHlgColorSpace(color_space) ||
+         color_space == DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020 ||
+         color_space == DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020;
+}
+
+bool IsBt709ColorSpace(DXGI_COLOR_SPACE_TYPE color_space) {
+  return color_space == DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709 ||
+         color_space == DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709;
+}
+
+void YuvMatrix(DXGI_COLOR_SPACE_TYPE color_space,
+               float* rv,
+               float* gu,
+               float* gv,
+               float* bu) {
+  if (IsBt2020ColorSpace(color_space)) {
+    *rv = 1.4746f;
+    *gu = -0.164553f;
+    *gv = -0.571353f;
+    *bu = 1.8814f;
+  } else if (IsBt709ColorSpace(color_space)) {
+    *rv = 1.5748f;
+    *gu = -0.187324f;
+    *gv = -0.468124f;
+    *bu = 1.8556f;
+  } else {
+    *rv = 1.402f;
+    *gu = -0.344136f;
+    *gv = -0.714136f;
+    *bu = 1.772f;
+  }
+}
+
+struct Float3 {
+  float x;
+  float y;
+  float z;
+};
+
+Float3 PqToNits(Float3 e) {
+  constexpr float m1 = 2610.0f / 16384.0f;
+  constexpr float m2 = 2523.0f / 4096.0f * 128.0f;
+  constexpr float c1 = 3424.0f / 4096.0f;
+  constexpr float c2 = 2413.0f / 4096.0f * 32.0f;
+  constexpr float c3 = 2392.0f / 4096.0f * 32.0f;
+  auto conv = [&](float v) {
+    const float p = std::pow(std::clamp(v, 0.0f, 1.0f), 1.0f / m2);
+    return 10000.0f *
+           std::pow(std::max(p - c1, 0.0f) / (c2 - c3 * p), 1.0f / m1);
+  };
+  return {conv(e.x), conv(e.y), conv(e.z)};
+}
+
+Float3 NitsToPq(Float3 nits) {
+  constexpr float m1 = 2610.0f / 16384.0f;
+  constexpr float m2 = 2523.0f / 4096.0f * 128.0f;
+  constexpr float c1 = 3424.0f / 4096.0f;
+  constexpr float c2 = 2413.0f / 4096.0f * 32.0f;
+  constexpr float c3 = 2392.0f / 4096.0f * 32.0f;
+  auto conv = [&](float n) {
+    const float y = std::pow(std::max(n, 0.0f) / 10000.0f, m1);
+    return std::pow((c1 + c2 * y) / (1.0f + c3 * y), m2);
+  };
+  return {conv(nits.x), conv(nits.y), conv(nits.z)};
+}
+
+Float3 HlgToNits(Float3 e) {
+  constexpr float a = 0.17883277f;
+  constexpr float b = 0.28466892f;
+  constexpr float c = 0.55991073f;
+  auto inv = [&](float v) {
+    v = std::clamp(v, 0.0f, 1.0f);
+    return v <= 0.5f ? (v * v / 3.0f) : ((std::exp((v - c) / a) + b) / 12.0f);
+  };
+  const Float3 s = {inv(e.x), inv(e.y), inv(e.z)};
+  const float y = 0.2627f * s.x + 0.6780f * s.y + 0.0593f * s.z;
+  const float scale = 1000.0f * std::pow(std::max(y, 1e-6f), 0.2f);
+  return {scale * s.x, scale * s.y, scale * s.z};
+}
+
+Float3 IctcpToSdr(Float3 ictcp) {
+  const Float3 lms_pq = {
+      ictcp.x + 0.008609f * ictcp.y + 0.111030f * ictcp.z,
+      ictcp.x - 0.008609f * ictcp.y - 0.111030f * ictcp.z,
+      ictcp.x + 0.560031f * ictcp.y - 0.320627f * ictcp.z,
+  };
+  const Float3 lms = PqToNits(lms_pq);
+  constexpr float inv_white = 1.0f / 203.0f;
+  return {
+      (6.17336f * lms.x - 5.32033f * lms.y + 0.14707f * lms.z) * inv_white,
+      (-1.32448f * lms.x + 2.56035f * lms.y - 0.23586f * lms.z) * inv_white,
+      (-0.01197f * lms.x - 0.26459f * lms.y + 1.27646f * lms.z) * inv_white,
+  };
+}
+
+Float3 NitsToSdr(Float3 nits) {
+  constexpr float kWhiteIntensity = 0.580689f;
+  constexpr float s = 1.0f / 4096.0f;
+  const Float3 lms = {
+      (1688.0f * nits.x + 2146.0f * nits.y + 262.0f * nits.z) * s,
+      (683.0f * nits.x + 2951.0f * nits.y + 462.0f * nits.z) * s,
+      (99.0f * nits.x + 309.0f * nits.y + 3688.0f * nits.z) * s,
+  };
+  const Float3 lms_pq = NitsToPq(lms);
+  const Float3 ictcp = {
+      (2048.0f * lms_pq.x + 2048.0f * lms_pq.y) * s,
+      (6610.0f * lms_pq.x - 13613.0f * lms_pq.y + 7003.0f * lms_pq.z) * s,
+      (17933.0f * lms_pq.x - 17390.0f * lms_pq.y - 543.0f * lms_pq.z) * s,
+  };
+  auto inside = [](Float3 rgb) {
+    return rgb.x >= -1e-4f && rgb.y >= -1e-4f && rgb.z >= -1e-4f &&
+           rgb.x <= 1.0001f && rgb.y <= 1.0001f && rgb.z <= 1.0001f;
+  };
+  Float3 rgb = IctcpToSdr(ictcp);
+  if (!inside(rgb)) {
+    const float anchor = 0.5f * std::min(ictcp.x, kWhiteIntensity);
+    float lo = 0.0f;
+    float hi = 1.0f;
+    for (int i = 0; i < 12; ++i) {
+      const float t = 0.5f * (lo + hi);
+      const Float3 probe = {anchor + (ictcp.x - anchor) * t, t * ictcp.y,
+                            t * ictcp.z};
+      if (inside(IctcpToSdr(probe))) {
+        lo = t;
+      } else {
+        hi = t;
+      }
+    }
+    rgb = IctcpToSdr(
+        {anchor + (ictcp.x - anchor) * lo, lo * ictcp.y, lo * ictcp.z});
+  }
+  constexpr float inv_gamma = 1.0f / 2.4f;
+  return {
+      std::pow(std::clamp(rgb.x, 0.0f, 1.0f), inv_gamma),
+      std::pow(std::clamp(rgb.y, 0.0f, 1.0f), inv_gamma),
+      std::pow(std::clamp(rgb.z, 0.0f, 1.0f), inv_gamma),
+  };
+}
+
+void ConvertNv12ToBgra(const uint8_t* data,
+                       size_t pitch,
+                       int coded_height,
+                       int width,
+                       int height,
+                       DXGI_COLOR_SPACE_TYPE color_space,
+                       uint8_t* dst) {
+  float rv_f = 0.0f, gu_f = 0.0f, gv_f = 0.0f, bu_f = 0.0f;
+  YuvMatrix(color_space, &rv_f, &gu_f, &gv_f, &bu_f);
+  const bool full = IsFullRange(color_space);
+  const int y_off = full ? 0 : 16;
+  const float y_scale_f = full ? 1.0f : (255.0f / 219.0f);
+  const float uv_scale_f = full ? 1.0f : (255.0f / 224.0f);
+  const int y_scale = static_cast<int>(std::lround(y_scale_f * 65536.0f));
+  const int rv = static_cast<int>(std::lround(rv_f * uv_scale_f * 65536.0f));
+  const int gu = static_cast<int>(std::lround(gu_f * uv_scale_f * 65536.0f));
+  const int gv = static_cast<int>(std::lround(gv_f * uv_scale_f * 65536.0f));
+  const int bu = static_cast<int>(std::lround(bu_f * uv_scale_f * 65536.0f));
+
+  const uint8_t* uv_base = data + pitch * static_cast<size_t>(coded_height);
+  const int cw = (width + 1) / 2;
+  const int ch = (height + 1) / 2;
+  const size_t dst_stride = static_cast<size_t>(width) * 4;
+
+  for (int y = 0; y < height; ++y) {
+    const uint8_t* y_row = data + static_cast<size_t>(y) * pitch;
+    const int cy = y >> 1;
+    const int cy_adj = (y & 1) ? std::min(cy + 1, ch - 1) : std::max(cy - 1, 0);
+    const uint8_t* uv0 = uv_base + static_cast<size_t>(cy) * pitch;
+    const uint8_t* uv1 = uv_base + static_cast<size_t>(cy_adj) * pitch;
+    uint8_t* out = dst + static_cast<size_t>(y) * dst_stride;
+
+    for (int x = 0; x < width; ++x) {
+      const int cx = x >> 1;
+      const int cx_adj =
+          (x & 1) ? std::min(cx + 1, cw - 1) : std::max(cx - 1, 0);
+      const int i0 = cx * 2;
+      const int i1 = cx_adj * 2;
+      const int u =
+          (9 * uv0[i0] + 3 * uv0[i1] + 3 * uv1[i0] + uv1[i1] + 8) >> 4;
+      const int v = (9 * uv0[i0 + 1] + 3 * uv0[i1 + 1] + 3 * uv1[i0 + 1] +
+                     uv1[i1 + 1] + 8) >>
+                    4;
+      const int yv = (static_cast<int>(y_row[x]) - y_off) * y_scale;
+      const int du = u - 128;
+      const int dv = v - 128;
+      out[4 * x + 0] = ClampByte((yv + bu * du + 32768) >> 16);
+      out[4 * x + 1] = ClampByte((yv + gu * du + gv * dv + 32768) >> 16);
+      out[4 * x + 2] = ClampByte((yv + rv * dv + 32768) >> 16);
+      out[4 * x + 3] = 255;
+    }
+  }
+}
+
+void ConvertP010ToBgra(const uint8_t* data,
+                       size_t pitch,
+                       int coded_height,
+                       int width,
+                       int height,
+                       DXGI_COLOR_SPACE_TYPE color_space,
+                       uint8_t* dst) {
+  float rv = 0.0f, gu = 0.0f, gv = 0.0f, bu = 0.0f;
+  YuvMatrix(color_space, &rv, &gu, &gv, &bu);
+  const bool full = IsFullRange(color_space);
+  const bool pq = IsPqColorSpace(color_space);
+  const bool hlg = IsHlgColorSpace(color_space);
+  const float y_off = full ? 0.0f : 64.0f;
+  const float y_scale = full ? (1.0f / 1023.0f) : (1.0f / 876.0f);
+  const float uv_scale = full ? (1.0f / 1023.0f) : (1.0f / 896.0f);
+
+  const uint8_t* uv_base = data + pitch * static_cast<size_t>(coded_height);
+  const int cw = (width + 1) / 2;
+  const int ch = (height + 1) / 2;
+  const size_t dst_stride = static_cast<size_t>(width) * 4;
+
+  for (int y = 0; y < height; ++y) {
+    const auto* y_row = reinterpret_cast<const uint16_t*>(
+        data + static_cast<size_t>(y) * pitch);
+    const int cy = y >> 1;
+    const int cy_adj = (y & 1) ? std::min(cy + 1, ch - 1) : std::max(cy - 1, 0);
+    const auto* uv0 = reinterpret_cast<const uint16_t*>(
+        uv_base + static_cast<size_t>(cy) * pitch);
+    const auto* uv1 = reinterpret_cast<const uint16_t*>(
+        uv_base + static_cast<size_t>(cy_adj) * pitch);
+    uint8_t* out = dst + static_cast<size_t>(y) * dst_stride;
+
+    for (int x = 0; x < width; ++x) {
+      const int cx = x >> 1;
+      const int cx_adj =
+          (x & 1) ? std::min(cx + 1, cw - 1) : std::max(cx - 1, 0);
+      const int i0 = cx * 2;
+      const int i1 = cx_adj * 2;
+      const float u10 = (9.0f * static_cast<float>(uv0[i0] >> 6) +
+                         3.0f * static_cast<float>(uv0[i1] >> 6) +
+                         3.0f * static_cast<float>(uv1[i0] >> 6) +
+                         static_cast<float>(uv1[i1] >> 6)) *
+                        (1.0f / 16.0f);
+      const float v10 = (9.0f * static_cast<float>(uv0[i0 + 1] >> 6) +
+                         3.0f * static_cast<float>(uv0[i1 + 1] >> 6) +
+                         3.0f * static_cast<float>(uv1[i0 + 1] >> 6) +
+                         static_cast<float>(uv1[i1 + 1] >> 6)) *
+                        (1.0f / 16.0f);
+      const float yv = (static_cast<float>(y_row[x] >> 6) - y_off) * y_scale;
+      const float du = (u10 - 512.0f) * uv_scale;
+      const float dv = (v10 - 512.0f) * uv_scale;
+      Float3 rgb = {yv + rv * dv, yv + gu * du + gv * dv, yv + bu * du};
+      if (pq) {
+        rgb = NitsToSdr(PqToNits(rgb));
+      } else if (hlg) {
+        rgb = NitsToSdr(HlgToNits(rgb));
+      }
+      out[4 * x + 0] = FloatToByte(rgb.z);
+      out[4 * x + 1] = FloatToByte(rgb.y);
+      out[4 * x + 2] = FloatToByte(rgb.x);
+      out[4 * x + 3] = 255;
+    }
+  }
+}
 
 ComPtr<IMFTransform> CreateDecoderMft(const GUID& subtype) {
   ComPtr<IMFTransform> decoder;
@@ -118,6 +405,12 @@ ColorInfo OutputColor(IMFMediaType* type, ColorInfo color) {
 
 }  // namespace
 
+struct MFVideoDecoder::CpuPixelPool {
+  std::mutex mutex;
+  size_t size = 0;
+  std::vector<std::unique_ptr<uint8_t[]>> idle;
+};
+
 MFVideoDecoder::MFVideoDecoder(uint32_t accepted_storage,
                                VideoDevice device,
                                bool hardware)
@@ -128,10 +421,10 @@ MFVideoDecoder::MFVideoDecoder(uint32_t accepted_storage,
           (accepted_storage &
            (static_cast<uint32_t>(VideoFrameStorage::kD3D11Texture) |
             static_cast<uint32_t>(VideoFrameStorage::kD3D11TextureHdr)))),
-      output_hdr_(
-          output_textures_ &&
-          (accepted_storage &
-           static_cast<uint32_t>(VideoFrameStorage::kD3D11TextureHdr))) {}
+      output_hdr_(output_textures_ &&
+                  (accepted_storage &
+                   static_cast<uint32_t>(VideoFrameStorage::kD3D11TextureHdr))),
+      cpu_pixels_(std::make_shared<CpuPixelPool>()) {}
 
 // static
 bool MFVideoDecoder::CanDecode(VideoCodec codec) {
@@ -184,7 +477,7 @@ bool MFVideoDecoder::Initialize(const VideoConfig& config, std::string* error) {
   if (config.low_delay) {
     attributes->SetUINT32(CODECAPI_AVLowLatencyMode, TRUE);
   }
-  if (!CreateDevice(error)) {
+  if ((hardware_ || output_textures_) && !CreateDevice(error)) {
     return false;
   }
   HRESULT hr = S_OK;
@@ -548,30 +841,118 @@ bool MFVideoDecoder::Upload(IMFSample* sample) {
   return ok;
 }
 
-std::shared_ptr<VideoFrame> MFVideoDecoder::CreateFrame(IMFSample* sample) {
-  ComPtr<ID3D11Texture2D> texture;
-  UINT slice = 0;
-  if (!hardware_) {
-    if (!Upload(sample)) {
-      LOGW("%s: cannot upload a frame", name());
-      return nullptr;
-    }
-    texture = upload_;
-  } else {
-    ComPtr<IMFMediaBuffer> buffer;
-    ComPtr<IMFDXGIBuffer> dxgi;
-    if (FAILED(sample->GetBufferByIndex(0, &buffer)) ||
-        FAILED(buffer.As(&dxgi)) ||
-        FAILED(dxgi->GetResource(IID_PPV_ARGS(&texture))) ||
-        FAILED(dxgi->GetSubresourceIndex(&slice))) {
-      LOGW("%s: output is not a D3D11 texture", name());
-      return nullptr;
+std::shared_ptr<VideoFrame> MFVideoDecoder::ConvertCpu(IMFSample* sample) {
+  if (width_ <= 0 || height_ <= 0 || coded_width_ < width_ ||
+      coded_height_ < height_ ||
+      (format_ != DXGI_FORMAT_NV12 && format_ != DXGI_FORMAT_P010)) {
+    return nullptr;
+  }
+  ComPtr<IMFMediaBuffer> buffer;
+  if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) {
+    return nullptr;
+  }
+  const LONG row_bytes = coded_width_ * (format_ == DXGI_FORMAT_P010 ? 2 : 1);
+  const int stride = width_ * 4;
+  const size_t size =
+      static_cast<size_t>(stride) * static_cast<size_t>(height_);
+
+  std::unique_ptr<uint8_t[]> pixels;
+  std::vector<std::unique_ptr<uint8_t[]>> unused;
+  {
+    std::lock_guard<std::mutex> lock(cpu_pixels_->mutex);
+    if (cpu_pixels_->size != size) {
+      unused.swap(cpu_pixels_->idle);
+      cpu_pixels_->size = size;
+    } else if (!cpu_pixels_->idle.empty()) {
+      pixels = std::move(cpu_pixels_->idle.back());
+      cpu_pixels_->idle.pop_back();
     }
   }
-  std::shared_ptr<VideoFrame> frame = processor_.Convert(
-      texture.Get(), slice, width_, height_, color_space_, output_hdr_);
-  if (frame && !output_textures_) {
-    frame = processor_.Download(*frame);
+  if (!pixels) {
+    pixels = std::make_unique_for_overwrite<uint8_t[]>(size);
+  }
+
+  ComPtr<IMF2DBuffer> buffer_2d;
+  BYTE* data = nullptr;
+  LONG pitch = 0;
+  DWORD length = 0;
+  bool ok = false;
+  if (SUCCEEDED(buffer.As(&buffer_2d)) &&
+      SUCCEEDED(buffer_2d->Lock2D(&data, &pitch))) {
+    ok = pitch >= row_bytes;
+    if (ok) {
+      if (format_ == DXGI_FORMAT_P010) {
+        ConvertP010ToBgra(data, static_cast<size_t>(pitch), coded_height_,
+                          width_, height_, color_space_, pixels.get());
+      } else {
+        ConvertNv12ToBgra(data, static_cast<size_t>(pitch), coded_height_,
+                          width_, height_, color_space_, pixels.get());
+      }
+    }
+    buffer_2d->Unlock2D();
+  } else if (SUCCEEDED(buffer->Lock(&data, nullptr, &length))) {
+    ok = length >= static_cast<DWORD>(row_bytes) * coded_height_ * 3 / 2;
+    if (ok) {
+      if (format_ == DXGI_FORMAT_P010) {
+        ConvertP010ToBgra(data, static_cast<size_t>(row_bytes), coded_height_,
+                          width_, height_, color_space_, pixels.get());
+      } else {
+        ConvertNv12ToBgra(data, static_cast<size_t>(row_bytes), coded_height_,
+                          width_, height_, color_space_, pixels.get());
+      }
+    }
+    buffer->Unlock();
+  }
+  if (!ok) {
+    return nullptr;
+  }
+
+  auto frame = std::make_shared<VideoFrame>();
+  frame->storage = VideoFrameStorage::kCpuBgra;
+  frame->width = width_;
+  frame->height = height_;
+  frame->data = pixels.get();
+  frame->stride = stride;
+  frame->owner = std::shared_ptr<void>(
+      pixels.release(), [pool = cpu_pixels_, size](void* ptr) {
+        std::unique_ptr<uint8_t[]> buf(static_cast<uint8_t*>(ptr));
+        std::lock_guard<std::mutex> lock(pool->mutex);
+        if (pool->size == size && pool->idle.size() < kMaxIdleCpuBuffers) {
+          pool->idle.push_back(std::move(buf));
+        }
+      });
+  return frame;
+}
+
+std::shared_ptr<VideoFrame> MFVideoDecoder::CreateFrame(IMFSample* sample) {
+  std::shared_ptr<VideoFrame> frame;
+  if (!hardware_ && !output_textures_) {
+    frame = ConvertCpu(sample);
+  } else {
+    ComPtr<ID3D11Texture2D> texture;
+    UINT slice = 0;
+    if (!hardware_) {
+      if (!Upload(sample)) {
+        LOGW("%s: cannot upload a frame", name());
+        return nullptr;
+      }
+      texture = upload_;
+    } else {
+      ComPtr<IMFMediaBuffer> buffer;
+      ComPtr<IMFDXGIBuffer> dxgi;
+      if (FAILED(sample->GetBufferByIndex(0, &buffer)) ||
+          FAILED(buffer.As(&dxgi)) ||
+          FAILED(dxgi->GetResource(IID_PPV_ARGS(&texture))) ||
+          FAILED(dxgi->GetSubresourceIndex(&slice))) {
+        LOGW("%s: output is not a D3D11 texture", name());
+        return nullptr;
+      }
+    }
+    frame = processor_.Convert(texture.Get(), slice, width_, height_,
+                               color_space_, output_hdr_, output_textures_);
+    if (frame && !output_textures_) {
+      frame = processor_.Download(*frame);
+    }
   }
   if (!frame) {
     LOGW("%s: cannot convert a frame", name());
@@ -591,6 +972,9 @@ std::shared_ptr<VideoFrame> MFVideoDecoder::CreateFrame(IMFSample* sample) {
 }
 
 bool MFVideoDecoder::DeviceLost() {
+  if (!d3d11_device_) {
+    return false;
+  }
   // After a GPU reset every call fails, or frames silently fail to convert;
   // report it at once so the renderer can rebuild on a new device.
   HRESULT reason = d3d11_device_->GetDeviceRemovedReason();

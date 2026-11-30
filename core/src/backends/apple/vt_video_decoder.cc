@@ -428,9 +428,11 @@ bool VTVideoDecoder::CreateSession() {
     return false;
   }
   output_color_.reset();
-  if (codec_type_ == 0) {
-    // The parameter-set constructors expose only source VUI fields;
-    // decoded buffers may already carry VideoToolbox's platform guesses.
+  if (codec_type_ == 0 || codec_type_ == kCMVideoCodecType_MPEG2Video ||
+      codec_type_ == kCMVideoCodecType_MPEG4Video) {
+    // The parameter-set and MPEG-2/4 constructors expose only source color
+    // metadata; decoded buffers may already carry VideoToolbox's platform
+    // guesses (e.g. Composite NTSC on macOS 15 for untagged SD MPEG-2).
     // Container color wins. VP9/AV1's hand-built format does not establish
     // all bitstream color, so it must not override their decoder output.
     output_color_ = config_.color;
@@ -607,6 +609,11 @@ bool VTVideoDecoder::Decode(const EncodedPacket& packet,
          name(), ToSeconds(packet.pts), dropped_);
     await_keyframe_ = false;
     dropped_ = 0;
+    // Software VideoToolbox sessions on macOS 15 can stay poisoned after
+    // kVTVideoDecoderBadDataErr until recreated.
+    if (!hardware_output_ && session_ && !CreateSession()) {
+      return false;
+    }
   }
   if (codec_type_ != 0) {
     // VP9 says its profile, depth and size in each keyframe's header; a
