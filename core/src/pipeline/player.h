@@ -22,6 +22,7 @@
 #include "pipeline/media_clock.h"
 #include "pipeline/packet_history.h"
 #include "pipeline/packet_queue.h"
+#include "pipeline/player_stats.h"
 #include "pipeline/subtitle_renderer.h"
 #include "pipeline/video_renderer.h"
 
@@ -58,40 +59,6 @@ struct PlayerConfig {
   VideoDevice video_device;
   // Android: MediaCodec rotates surface frames upright.
   bool rotate_surface_frames = false;
-};
-
-struct PlayerStats {
-  const char* video_decoder = "none";
-  bool hardware = false;
-  int64_t frames_rendered = 0;
-  int64_t frames_dropped = 0;
-  // Media read ahead of the playback position, per stream.
-  int64_t video_buffered = 0;
-  int64_t audio_buffered = 0;
-  int64_t video_decode_time = 0;
-  const char* audio_decoder = "none";
-  // Live input only; lychee_stats has their meaning.
-  int64_t live_video_packets_dropped = 0;
-  int64_t live_audio_late = 0;
-  int64_t live_audio_silence = 0;
-  int64_t live_audio_behind = 0;
-  // Since the open; lychee_stats has their meaning.
-  int64_t frames_decoded = 0;
-  int64_t video_bytes_read = 0;
-  int64_t audio_bytes_read = 0;
-  int64_t download_rate = -1;
-  int64_t startup_time = 0;
-  int64_t rebuffer_count = 0;
-  int64_t rebuffer_time = 0;
-  int64_t seek_count = 0;
-  int64_t last_seek_time = 0;
-  int64_t video_offset = 0;
-  int audio_output_sample_rate = 0;
-  int audio_output_channels = 0;
-  int64_t audio_output_latency = 0;
-  int64_t variant_bandwidth = 0;
-  double video_frame_rate = 0;
-  int video_color_transfer = 0;
 };
 
 // A single variant of the displayed item, with its public video track index.
@@ -503,11 +470,6 @@ class Player {
   void UpdateState();
   void UpdateStateLocked();
   PlayerStats StatsLocked() const;
-  // Logs the stats every kStatsLogInterval while playing: live input at
-  // kInfo, other input at kDebug.
-  void LogStatsLocked();
-  // Ends the rebuffering in progress, if any, into the counts.
-  void EndRebufferLocked();
   // The variant at the clock's position, from |variant_switches_|.
   int PlayingVariantLocked() const;
   int InitialVideoStreamLocked(const MediaInfo& info,
@@ -555,22 +517,8 @@ class Player {
   LiveDemuxer* live_demuxer_ = nullptr;
   // Written by the live audio renderers; |live_demuxer_| reads the lead.
   AudioRenderer::Live live_audio_;
-  // LogStatsLocked(): when the next line is due, and the counts the last
-  // one ended at.
-  int64_t stats_log_at_ = kNoTimestamp;
-  PlayerStats stats_logged_;
-  // Under |mutex_|. Counts since the open that outlive renderers.
-  // MonotonicMicros() times: of the open, of the last user seek request, and
-  // since when playback is rebuffering (kNoTimestamp when it is not).
-  VideoRenderer::Counts retired_video_;
-  int64_t open_time_ = kNoTimestamp;
-  int64_t startup_time_ = 0;
-  int64_t rebuffer_start_ = kNoTimestamp;
-  int64_t rebuffer_count_ = 0;
-  int64_t rebuffer_time_ = 0;
-  int64_t seek_request_time_ = kNoTimestamp;
-  int64_t seek_count_ = 0;
-  int64_t last_seek_time_ = 0;
+  // Under |mutex_|. Per-open playback statistics and periodic stats logging.
+  PlayerStatsTracker stats_;
   // Under |mutex_|. Where the variant read changed, as (video pts, its index),
   // from the one playing on; and the one last reported as playing.
   std::deque<std::pair<int64_t, int>> variant_switches_;

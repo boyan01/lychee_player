@@ -69,8 +69,6 @@ constexpr auto kIdleControlPoll = std::chrono::milliseconds(100);
 // the tracks start later or end sooner: codec priming and padding (AAC's
 // 1024 samples, Opus's pre-skip, a duration rounded up), not content.
 constexpr int64_t kMaxLoopTrim = 100 * kMicrosPerMilli;
-// Playback logs its stats this often.
-constexpr int64_t kStatsLogInterval = 5 * kMicrosPerSecond;
 // Input that cannot seek never goes back, so its subtitle cues are
 // dropped once they ended this long before the subtitle time playing:
 // enough for a later, larger subtitle delay to still find them.
@@ -234,22 +232,9 @@ void Player::StopPipeline() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (state_ != PlayerState::kIdle) {
-      EndRebufferLocked();
-      const PlayerStats stats = StatsLocked();
-      LOGI(
-          "closed after %lld ms: video %lld decoded, %lld rendered, %lld "
-          "dropped; read video %lld kB, audio %lld kB; startup %lld ms; "
-          "%lld rebuffers, %lld ms; %lld seeks",
-          Millis(MonotonicMicros() - open_time_),
-          static_cast<long long>(stats.frames_decoded),
-          static_cast<long long>(stats.frames_rendered),
-          static_cast<long long>(stats.frames_dropped),
-          static_cast<long long>(stats.video_bytes_read / 1000),
-          static_cast<long long>(stats.audio_bytes_read / 1000),
-          Millis(stats.startup_time),
-          static_cast<long long>(stats.rebuffer_count),
-          Millis(stats.rebuffer_time),
-          static_cast<long long>(stats.seek_count));
+      const int64_t now = MonotonicMicros();
+      stats_.EndRebuffer(now);
+      stats_.LogCloseSummary(now, StatsLocked());
     }
   }
 
@@ -322,15 +307,7 @@ void Player::StopPipeline() {
     live_audio_.output_lead = 0;
     live_audio_.late = 0;
     live_audio_.silence = 0;
-    stats_log_at_ = kNoTimestamp;
-    stats_logged_ = PlayerStats();
-    retired_video_ = VideoRenderer::Counts();
-    open_time_ = MonotonicMicros();
-    startup_time_ = 0;
-    rebuffer_start_ = kNoTimestamp;
-    rebuffer_count_ = rebuffer_time_ = 0;
-    seek_request_time_ = kNoTimestamp;
-    seek_count_ = last_seek_time_ = 0;
+    stats_.ResetForOpen(MonotonicMicros());
     variant_switches_.clear();
     variant_logged_ = -1;
     video_bytes_read_ = 0;
@@ -809,9 +786,7 @@ void Player::AdvanceToNext() {
     old_video = std::move(video_renderer_);
     if (old_video) {
       const VideoRenderer::Counts counts = old_video->counts();
-      retired_video_.rendered += counts.rendered;
-      retired_video_.dropped += counts.dropped;
-      retired_video_.decoded += counts.decoded;
+      stats_.RetireVideo(counts.rendered, counts.dropped, counts.decoded);
     }
     old_audio = std::move(audio_renderer_);
     video_stream_ = audio_stream_ = -1;
@@ -996,7 +971,7 @@ void Player::Seek(int64_t position) {
     seek_target_ = position;
     report_seek_ = true;
     switch_seek_ = false;
-    seek_request_time_ = MonotonicMicros();
+    stats_.OnSeekRequested(MonotonicMicros());
     loop_seek_pending_ = false;
     // Do not wait for a read stalled on the network. Not during Prepare():
     // that would abort the open itself.
@@ -1655,16 +1630,13 @@ PlayerStats Player::stats() const {
 PlayerStats Player::StatsLocked() const {
   PlayerStats stats;
   const int64_t now = clock_.Now();
-  stats.frames_rendered = retired_video_.rendered;
-  stats.frames_dropped = retired_video_.dropped;
-  stats.frames_decoded = retired_video_.decoded;
   if (video_renderer_) {
     stats.video_decoder = video_renderer_->decoder_name();
     stats.hardware = video_renderer_->is_hardware();
     const VideoRenderer::Counts counts = video_renderer_->counts();
-    stats.frames_rendered += counts.rendered;
-    stats.frames_dropped += counts.dropped;
-    stats.frames_decoded += counts.decoded;
+    stats.frames_rendered = counts.rendered;
+    stats.frames_dropped = counts.dropped;
+    stats.frames_decoded = counts.decoded;
     stats.video_decode_time = video_renderer_->average_decode_time();
     stats.video_offset = video_renderer_->average_offset();
     stats.video_frame_rate = video_renderer_->frame_rate();
@@ -1696,76 +1668,8 @@ PlayerStats Player::StatsLocked() const {
   stats.video_bytes_read = video_bytes_read_.load(std::memory_order_relaxed);
   stats.audio_bytes_read = audio_bytes_read_.load(std::memory_order_relaxed);
   stats.download_rate = download_rate_.load(std::memory_order_relaxed);
-  stats.startup_time = startup_time_;
-  stats.rebuffer_count = rebuffer_count_;
-  stats.rebuffer_time = rebuffer_time_;
-  if (rebuffer_start_ != kNoTimestamp) {
-    stats.rebuffer_time += MonotonicMicros() - rebuffer_start_;
-  }
-  stats.seek_count = seek_count_;
-  stats.last_seek_time = last_seek_time_;
+  stats_.Fill(MonotonicMicros(), &stats);
   return stats;
-}
-
-void Player::LogStatsLocked() {
-  const int64_t now = NowMicros();
-  if (!live_ && !clock_running_) {
-    // Paused, ended, or waiting for data: nothing moves. Count the next
-    // interval from when playback runs again.
-    stats_log_at_ = kNoTimestamp;
-    return;
-  }
-  if (stats_log_at_ != kNoTimestamp && now < stats_log_at_) {
-    return;
-  }
-  const PlayerStats stats = StatsLocked();
-  const LogLevel level = live_ ? LogLevel::kInfo : LogLevel::kDebug;
-  if (stats_log_at_ != kNoTimestamp && GetLogLevel() >= level) {
-    const PlayerStats& last = stats_logged_;
-    const int64_t interval =
-        std::max<int64_t>(now - (stats_log_at_ - kStatsLogInterval), 1);
-    const double fps =
-        static_cast<double>(stats.frames_rendered - last.frames_rendered) *
-        kMicrosPerSecond / static_cast<double>(interval);
-    const long long video_kbps =
-        (stats.video_bytes_read - last.video_bytes_read) * 8 * 1000 / interval;
-    const long long audio_kbps =
-        (stats.audio_bytes_read - last.audio_bytes_read) * 8 * 1000 / interval;
-    if (live_) {
-      // Tagged as the live demuxer's lines are.
-      LogMessage(
-          LogLevel::kInfo, "live",
-          "video %s%s %.1f fps, %lld dropped, %lld packets dropped, read %lld "
-          "kbit/s; audio %s late %lld ms, silence %lld ms, behind %lld ms; "
-          "buffered video %lld ms, audio %lld ms",
-          stats.video_decoder, stats.hardware ? " hw" : "", fps,
-          static_cast<long long>(stats.frames_dropped - last.frames_dropped),
-          static_cast<long long>(stats.live_video_packets_dropped -
-                                 last.live_video_packets_dropped),
-          video_kbps, stats.audio_decoder,
-          Millis(stats.live_audio_late - last.live_audio_late),
-          Millis(stats.live_audio_silence - last.live_audio_silence),
-          Millis(stats.live_audio_behind), Millis(stats.video_buffered),
-          Millis(stats.audio_buffered));
-    } else {
-      LOGD(
-          "video %s%s %.1f fps, %lld dropped, decode %.1f ms, offset %.1f "
-          "ms, read %lld kbit/s; audio %s read %lld kbit/s, latency %lld ms; "
-          "buffered video %lld ms, audio %lld ms; download %lld kbit/s, "
-          "variant %lld kbit/s",
-          stats.video_decoder, stats.hardware ? " hw" : "", fps,
-          static_cast<long long>(stats.frames_dropped - last.frames_dropped),
-          static_cast<double>(stats.video_decode_time) / kMicrosPerMilli,
-          static_cast<double>(stats.video_offset) / kMicrosPerMilli, video_kbps,
-          stats.audio_decoder, audio_kbps, Millis(stats.audio_output_latency),
-          Millis(stats.video_buffered), Millis(stats.audio_buffered),
-          static_cast<long long>(
-              stats.download_rate >= 0 ? stats.download_rate / 1000 : -1),
-          static_cast<long long>(stats.variant_bandwidth / 1000));
-    }
-  }
-  stats_logged_ = stats;
-  stats_log_at_ = now + kStatsLogInterval;
 }
 
 int Player::PlayingVariantLocked() const {
@@ -1781,16 +1685,6 @@ int Player::PlayingVariantLocked() const {
     variant = switched_to;
   }
   return variant < static_cast<int>(variants_.size()) ? variant : -1;
-}
-
-void Player::EndRebufferLocked() {
-  if (rebuffer_start_ == kNoTimestamp) {
-    return;
-  }
-  const int64_t duration = MonotonicMicros() - rebuffer_start_;
-  rebuffer_time_ += duration;
-  rebuffer_start_ = kNoTimestamp;
-  LOGI("rebuffered for %lld ms", Millis(duration));
 }
 
 std::vector<int> Player::TrackStreamsLocked() const {
@@ -2547,9 +2441,7 @@ int64_t Player::ChangeTracks(const TrackRequest& request) {
       if (old) {
         // Nothing pulls from it any more; the counts go on in the next.
         const VideoRenderer::Counts counts = old->counts();
-        retired_video_.rendered += counts.rendered;
-        retired_video_.dropped += counts.dropped;
-        retired_video_.decoded += counts.decoded;
+        stats_.RetireVideo(counts.rendered, counts.dropped, counts.decoded);
       }
     }
     video_queue_.Abort();
@@ -3110,7 +3002,7 @@ void Player::ProcessSeek(int64_t target,
   end_of_input_ = false;
   read_awaits_next_ = false;
   rebuffering_ = false;
-  EndRebufferLocked();
+  stats_.EndRebuffer(MonotonicMicros());
   variant_switches_.clear();
   input_error_.clear();
   waiting_for_next_ = false;
@@ -3141,12 +3033,7 @@ void Player::FinishSeekLocked() {
   seek_in_progress_ = false;
   if (current_seek_reported_) {
     current_seek_reported_ = false;
-    seek_count_++;
-    if (seek_request_time_ != kNoTimestamp) {
-      last_seek_time_ = MonotonicMicros() - seek_request_time_;
-    }
-    LOGI("seek to %lld us done in %lld ms",
-         static_cast<long long>(seek_target_), Millis(last_seek_time_));
+    stats_.OnSeekCompleted(MonotonicMicros(), seek_target_);
     PostEventLocked(PlayerEvent::kSeekCompleted, seek_target_);
   }
 }
@@ -3204,7 +3091,8 @@ void Player::UpdateStateLocked() {
       SetStateLocked(PlayerState::kReady);
     }
     UpdateVideoSizeLocked();
-    LogStatsLocked();
+    stats_.MaybeLog(NowMicros(), /*live=*/true, clock_running_,
+                    [this] { return StatsLocked(); });
     return;
   }
   switch (state_) {
@@ -3221,7 +3109,7 @@ void Player::UpdateStateLocked() {
       } else if (PrerollDoneLocked() &&
                  (!rebuffering_ || end_of_input_ || !NeedMoreData())) {
         rebuffering_ = false;
-        EndRebufferLocked();
+        stats_.EndRebuffer(MonotonicMicros());
         SetStateLocked(PlayerState::kReady);
         FinishSeekLocked();
       }
@@ -3256,8 +3144,7 @@ void Player::UpdateStateLocked() {
         }
       } else if (clock_running_ && StarvedLocked()) {
         rebuffering_ = true;
-        rebuffer_count_++;
-        rebuffer_start_ = MonotonicMicros();
+        stats_.StartRebuffer(MonotonicMicros());
         const int64_t now = clock_.Now();
         LOGI("rebuffering at %lld ms",
              Millis(now - LoopOffsetLocked(now) - media_info_.start_time));
@@ -3280,7 +3167,8 @@ void Player::UpdateStateLocked() {
     variant_logged_ = variant;
     PostEventLocked(PlayerEvent::kVariantChanged, variant);
   }
-  LogStatsLocked();
+  stats_.MaybeLog(NowMicros(), /*live=*/false, clock_running_,
+                  [this] { return StatsLocked(); });
 }
 
 bool Player::ShownSizeLocked(int* width, int* height) const {
@@ -3580,10 +3468,8 @@ void Player::SetStateLocked(PlayerState state) {
     return;
   }
   LOGD("state %s -> %s", StateName(state_), StateName(state));
-  if (state == PlayerState::kReady && startup_time_ == 0 &&
-      open_time_ != kNoTimestamp) {
-    startup_time_ = std::max<int64_t>(MonotonicMicros() - open_time_, 1);
-    LOGI("ready %lld ms after the open", Millis(startup_time_));
+  if (state == PlayerState::kReady) {
+    stats_.OnReady(MonotonicMicros());
   }
   state_ = state;
   PostEventLocked(PlayerEvent::kStateChanged, static_cast<int64_t>(state));
