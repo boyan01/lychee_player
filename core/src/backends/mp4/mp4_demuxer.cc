@@ -11,9 +11,9 @@
 #include <optional>
 #include <string_view>
 
-#include "backends/hls/hls_playlist.h"
 #include "backends/mp4/mp4_subtitle.h"
 #include "base/log.h"
+#include "base/url.h"
 #include "media/error.h"
 #include "media/subtitle_image.h"
 

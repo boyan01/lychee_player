@@ -7,6 +7,7 @@
 #include <limits>
 
 #include "backends/dash/xml.h"
+#include "base/url.h"
 
 namespace lychee {
 

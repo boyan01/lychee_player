@@ -2,6 +2,7 @@
 
 #include "backends/hls/hls_demuxer.h"
 #include "backends/hls/hls_playlist.h"
+#include "base/url.h"
 #include "test.h"
 
 namespace lychee {

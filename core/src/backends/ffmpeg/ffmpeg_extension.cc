@@ -8,6 +8,7 @@
 #include "backends/ffmpeg/ffmpeg_demuxer.h"
 #include "backends/ffmpeg/ffmpeg_subtitle_decoder.h"
 #include "backends/ffmpeg/ffmpeg_video_decoder.h"
+#include "base/url.h"
 #include "ffmpeg_extension_build.h"
 
 namespace lychee {

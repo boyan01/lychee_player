@@ -104,10 +104,6 @@ bool ParseHlsPlaylist(const std::string& text,
                       HlsPlaylist* playlist,
                       std::string* error);
 
-// |reference| resolved against |base| (RFC 3986 5.2), for URLs and for
-// plain file paths.
-std::string ResolveUrl(const std::string& base, const std::string& reference);
-
 // Whether this build decodes every codec of a CODECS attribute (H.264,
 // HEVC, AAC); true without one.
 bool HlsCodecsDecodable(const std::string& codecs);

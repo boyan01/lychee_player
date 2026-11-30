@@ -6,7 +6,7 @@
 #include <cstring>
 
 #include "backends/android/http_data_source.h"
-#include "backends/hls/hls_playlist.h"
+#include "base/url.h"
 #include "ffmpeg_extension_build.h"
 
 namespace lychee {
