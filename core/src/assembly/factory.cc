@@ -151,9 +151,10 @@ std::vector<std::unique_ptr<VideoDecoder>> CreateVideoDecoders(
     [[maybe_unused]] const std::shared_ptr<void>& surface,
     [[maybe_unused]] bool rotate_surface_frames) {
   std::vector<std::unique_ptr<VideoDecoder>> decoders;
-  [[maybe_unused]] auto accepts = [accepted_storage](VideoFrameStorage storage) {
-    return (accepted_storage & static_cast<uint32_t>(storage)) != 0;
-  };
+  [[maybe_unused]] auto accepts =
+      [accepted_storage](VideoFrameStorage storage) {
+        return (accepted_storage & static_cast<uint32_t>(storage)) != 0;
+      };
 #if defined(__ANDROID__) && defined(LYCHEE_WITH_FFMPEG)
   if (allow_hardware && accepts(VideoFrameStorage::kAndroidSurface)) {
     decoders.push_back(std::make_unique<MediaCodecVideoDecoder>(

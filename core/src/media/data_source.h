@@ -83,11 +83,15 @@ bool HttpDataSourceAvailable();
 // Blocking. A path or file:// URL, or http(s):// where the platform has a
 // client (Apple, Windows; Android with a Java VM) or FFmpeg's (Linux),
 // whose requests carry |headers| (normalized); on Android also content://
-// (backends/android/content_data_source.h). Null with |error| set if it
-// cannot be opened.
+// (through ContentResolver). Null with |error| set if it cannot be opened.
 std::unique_ptr<DataSource> OpenDataSource(const std::string& url,
                                            std::string* error,
                                            const std::string& headers = {});
+
+// Blocking. Opens a local file path. Null with |error| set if it cannot
+// be opened.
+std::unique_ptr<DataSource> OpenFileDataSource(const std::string& path,
+                                               std::string* error);
 
 // Whether media read from |base| may make the player open |url|, a
 // reference it resolved (an HLS segment, key or variant, an IMSC

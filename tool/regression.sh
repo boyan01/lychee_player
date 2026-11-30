@@ -101,7 +101,7 @@ if [ "${NO_FFMPEG:-0}" = 1 ]; then
   flags+=(-DLYCHEE_WITH_FFMPEG=OFF)
 fi
 # MPEG-TS and HLS go to the core's own demuxers on Apple and Windows in
-# both builds, and on Linux (media/factory.cc); elsewhere FFmpeg's
+# both builds, and on Linux (assembly/factory.cc); elsewhere FFmpeg's
 # demuxer reads them.
 own_ts=0
 case "$(uname)" in Darwin | Linux) own_ts=1 ;; esac

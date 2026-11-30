@@ -52,7 +52,7 @@ These are decisions, not accidents. Keep them unless the user changes them.
 - **FFmpeg is an optional backend.** FFmpeg types and headers appear only
   under `core/src/backends/ffmpeg/`. `media/` and `pipeline/` use the
   library's own types (`EncodedPacket`, `VideoConfig`, `VideoFrame`, ...).
-  Backends are chosen in `media/factory.cc`. Android's base AAR is
+  Backends are chosen in `assembly/factory.cc`. Android's base AAR is
   FFmpeg-free; its optional `lychee-ffmpeg` AAR registers the FFmpeg
   backend through `LycheeFFmpeg.load()` before any player is created.
   The private extension interface requires matching SDK sources and NDK;

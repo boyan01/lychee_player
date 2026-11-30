@@ -44,7 +44,9 @@ endforeach()
 if(NOT WIN32)
   target_sources(lychee_unittests PRIVATE matroska_demuxer_test.cc)
   if(NOT src/media/data_source.cc IN_LIST _lychee_sources)
-    list(APPEND _lychee_test_sources ../src/media/data_source.cc)
+    list(APPEND _lychee_test_sources
+      ../src/assembly/data_source_factory.cc
+      ../src/media/data_source.cc)
     if(APPLE)
       list(APPEND _lychee_test_sources ../src/backends/apple/http_data_source.mm)
       set_source_files_properties(../src/backends/apple/http_data_source.mm
