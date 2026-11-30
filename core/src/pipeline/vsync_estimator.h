@@ -1,6 +1,7 @@
 #ifndef LYCHEE_PIPELINE_VSYNC_ESTIMATOR_H_
 #define LYCHEE_PIPELINE_VSYNC_ESTIMATOR_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 
@@ -46,7 +47,7 @@ class VsyncEstimator {
   std::deque<int64_t> recent_errors_;
   int64_t recent_error_sum_ = 0;
   // Samples in a row more than one vsync after the one before.
-  size_t skip_steps_ = 0;
+  std::size_t skip_steps_ = 0;
   // The vsync last returned, and its index.
   double grid_ = 0;
   int64_t grid_index_ = 0;
