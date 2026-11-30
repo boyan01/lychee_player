@@ -5,8 +5,8 @@
 #include <algorithm>
 #include <cstdlib>
 
-#include "backends/mp2t/elementary_stream.h"
 #include "base/log.h"
+#include "media/elementary_stream.h"
 
 namespace lychee {
 

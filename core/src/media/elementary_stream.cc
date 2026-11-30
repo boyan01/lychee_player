@@ -1,4 +1,4 @@
-#include "backends/mp2t/elementary_stream.h"
+#include "media/elementary_stream.h"
 
 #include <vector>
 

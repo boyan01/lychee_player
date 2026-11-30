@@ -1,5 +1,5 @@
-#ifndef LYCHEE_BACKENDS_MP2T_ELEMENTARY_STREAM_H_
-#define LYCHEE_BACKENDS_MP2T_ELEMENTARY_STREAM_H_
+#ifndef LYCHEE_MEDIA_ELEMENTARY_STREAM_H_
+#define LYCHEE_MEDIA_ELEMENTARY_STREAM_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -58,4 +58,4 @@ bool ParseAc3Header(const uint8_t* data, size_t size, AdtsHeader* header);
 
 }  // namespace lychee
 
-#endif  // LYCHEE_BACKENDS_MP2T_ELEMENTARY_STREAM_H_
+#endif  // LYCHEE_MEDIA_ELEMENTARY_STREAM_H_

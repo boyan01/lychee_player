@@ -2,7 +2,7 @@
 #define LYCHEE_BACKENDS_AUDIO_MP3_DEMUXER_H_
 #include <array>
 #include "backends/audio/audio_demuxer.h"
-#include "backends/mp2t/elementary_stream.h"
+#include "media/elementary_stream.h"
 namespace lychee {
 // Layer III frames with optional ID3v2 and Xing/Info or VBRI seek data.
 class Mp3Demuxer : public AudioFileDemuxer {

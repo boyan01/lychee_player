@@ -1,7 +1,7 @@
 #ifndef LYCHEE_BACKENDS_AUDIO_ADTS_DEMUXER_H_
 #define LYCHEE_BACKENDS_AUDIO_ADTS_DEMUXER_H_
 #include "backends/audio/audio_demuxer.h"
-#include "backends/mp2t/elementary_stream.h"
+#include "media/elementary_stream.h"
 namespace lychee {
 class AdtsDemuxer : public AudioFileDemuxer {
  public:

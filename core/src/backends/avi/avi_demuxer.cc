@@ -1,5 +1,5 @@
 #include "backends/avi/avi_demuxer.h"
-#include "backends/mp2t/elementary_stream.h"
+#include "media/elementary_stream.h"
 
 namespace lychee {
 bool AviDemuxer::Format(int track, int64_t offset, uint32_t size) {
