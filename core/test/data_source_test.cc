@@ -229,6 +229,15 @@ TEST(DataSource, NormalizeHttpHeaders) {
   EXPECT_TRUE(!NormalizeHttpHeaders("Cookie: a=1\rHost: evil", &headers));
 }
 
+TEST(DataSource, HttpAvailability) {
+#if defined(__APPLE__) || defined(_WIN32)
+  EXPECT_TRUE(HttpDataSourceAvailable());
+#elif defined(__ANDROID__)
+  // Unit tests run without a Java VM.
+  EXPECT_TRUE(!HttpDataSourceAvailable());
+#endif
+}
+
 // NOLINTEND(bugprone-throwing-static-initialization)
 
 }  // namespace

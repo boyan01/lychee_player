@@ -5,7 +5,6 @@
 
 #include <cstring>
 
-#include "backends/android/http_data_source.h"
 #include "base/url.h"
 #include "ffmpeg_extension_build.h"
 

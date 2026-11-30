@@ -10,18 +10,9 @@
 #include <string_view>
 #include <utility>
 
+#include "base/crypto.h"
 #include "base/log.h"
 #include "base/time.h"
-
-#if defined(__APPLE__)
-#include <CommonCrypto/CommonCryptor.h>
-#elif defined(__ANDROID__)
-#include "backends/android/aes.h"
-#elif defined(_WIN32)
-#include <windows.h>
-
-#include <bcrypt.h>
-#endif
 
 namespace lychee {
 
@@ -1047,87 +1038,7 @@ bool HlsDemuxer::Decrypt(const HlsKey& key,
   }
   uint8_t iv[16];
   HlsIv(key, sequence, iv);
-  const uint8_t* cipher = data->data() + from;
-  const size_t size = data->size() - from;
-#if defined(__APPLE__) || defined(_WIN32)
-  // Into a buffer of its own (CBC in place is not documented to work
-  // everywhere), after a copy of the bytes before |from|.
-  std::vector<uint8_t> plain(data->size());
-  std::copy(data->begin(), data->begin() + static_cast<ptrdiff_t>(from),
-            plain.begin());
-#endif
-#if defined(__APPLE__)
-  size_t moved = 0;
-  const CCCryptorStatus status =
-      CCCrypt(kCCDecrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding,
-              known->second.data(), known->second.size(), iv, cipher, size,
-              plain.data() + from, size, &moved);
-  if (status != kCCSuccess) {
-    *error = "AES-128 decryption failed (" + std::to_string(status) + ")";
-    return false;
-  }
-  plain.resize(from + moved);
-  *data = std::move(plain);
-  return true;
-#elif defined(_WIN32)
-  BCRYPT_ALG_HANDLE algorithm = nullptr;
-  BCRYPT_KEY_HANDLE handle = nullptr;
-  NTSTATUS status =
-      BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_AES_ALGORITHM, nullptr, 0);
-  ULONG moved = 0;
-  if (BCRYPT_SUCCESS(status)) {
-    status = BCryptSetProperty(
-        algorithm, BCRYPT_CHAINING_MODE,
-        reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_CBC)),
-        sizeof(BCRYPT_CHAIN_MODE_CBC), 0);
-  }
-  if (BCRYPT_SUCCESS(status)) {
-    status = BCryptGenerateSymmetricKey(
-        algorithm, &handle, nullptr, 0, known->second.data(),
-        static_cast<ULONG>(known->second.size()), 0);
-  }
-  if (BCRYPT_SUCCESS(status)) {
-    status = BCryptDecrypt(handle, const_cast<PUCHAR>(cipher),
-                           static_cast<ULONG>(size), nullptr, iv, sizeof(iv),
-                           plain.data() + from, static_cast<ULONG>(size),
-                           &moved, BCRYPT_BLOCK_PADDING);
-  }
-  if (handle) {
-    BCryptDestroyKey(handle);
-  }
-  if (algorithm) {
-    BCryptCloseAlgorithmProvider(algorithm, 0);
-  }
-  if (!BCRYPT_SUCCESS(status)) {
-    char code[16];
-    snprintf(code, sizeof(code), "0x%08lx", static_cast<unsigned long>(status));
-    *error = std::string("AES-128 decryption failed (") + code + ")";
-    return false;
-  }
-  plain.resize(from + moved);
-  *data = std::move(plain);
-  return true;
-#elif defined(__ANDROID__)
-  (void)cipher;
-  (void)size;
-  if (from == 0) {
-    return DecryptAes128(known->second.data(), iv, data, error);
-  }
-  std::vector<uint8_t> media(data->begin() + static_cast<ptrdiff_t>(from),
-                             data->end());
-  if (!DecryptAes128(known->second.data(), iv, &media, error)) {
-    return false;
-  }
-  data->resize(from);
-  data->insert(data->end(), media.begin(), media.end());
-  return true;
-#else
-  (void)data;
-  (void)cipher;
-  (void)size;
-  *error = "AES-128 HLS needs FFmpeg here";
-  return false;
-#endif
+  return DecryptAes128CbcPkcs7(known->second.data(), iv, data, from, error);
 }
 
 bool HlsDemuxer::LoadMap(Rendition* r,

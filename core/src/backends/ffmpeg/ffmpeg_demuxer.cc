@@ -21,10 +21,6 @@
 #include "media/data_source.h"
 #endif
 
-#if defined(__ANDROID__)
-#include "backends/android/http_data_source.h"
-#endif
-
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
@@ -78,12 +74,9 @@ bool ReadsThroughDataSource(const std::string& url) {
   }
   std::string scheme = url.substr(0, colon);
   if (scheme == "http" || scheme == "https") {
-#if defined(__ANDROID__)
-    // Without a Java VM (lychee_cli from adb shell) FFmpeg's http reads it.
+    // On Android without a Java VM (lychee_cli from adb shell) FFmpeg's
+    // http reads it.
     return HttpDataSourceAvailable();
-#else
-    return true;
-#endif
   }
 #if defined(__ANDROID__)
   // Only ContentResolver opens it.

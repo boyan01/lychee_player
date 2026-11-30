@@ -10,10 +10,8 @@
 #include "base/time.h"
 #include "media/factory.h"
 #include "media/frame_scaler.h"
+#include "media/surface_frame_reader.h"
 #include "media/video_device.h"
-#if defined(__ANDROID__)
-#include "backends/android/surface_frame_reader.h"
-#endif
 
 namespace lychee {
 
@@ -120,9 +118,7 @@ void Thumbnailer::CloseLocked() {
     demuxer_ = nullptr;
   }
   demuxer_holder_.reset();
-#if defined(__ANDROID__)
   surface_reader_.reset();
-#endif
 }
 
 bool Thumbnailer::OpenLocked(uint64_t cancels) {
@@ -172,14 +168,13 @@ bool Thumbnailer::OpenLocked(uint64_t cancels) {
   demuxer_holder_->SetEnabledStreams({stream_});
   uint32_t accepted = static_cast<uint32_t>(VideoFrameStorage::kCpuRgba);
   std::shared_ptr<void> surface;
-#if defined(__ANDROID__)
-  // MediaCodec decodes into a window only; this one reads its pictures.
-  surface_reader_ = SurfaceFrameReader::Create(config_.width, config_.height);
+  // Hardware decoders that decode only into a window need a reader to pull
+  // their pictures back into memory.
+  surface_reader_ = CreateSurfaceFrameReader(config_.width, config_.height);
   if (surface_reader_) {
     accepted |= static_cast<uint32_t>(VideoFrameStorage::kAndroidSurface);
     surface = surface_reader_->surface();
   }
-#endif
   candidates_ =
       CreateVideoDecoders(true, accepted, VideoDevice(), surface, false);
   if (!InitializeNextDecoderLocked(cancels)) {
@@ -369,12 +364,9 @@ std::shared_ptr<VideoFrame> Thumbnailer::DecodeLocked(int64_t position,
 std::shared_ptr<VideoFrame> Thumbnailer::FinishLocked(
     const std::shared_ptr<VideoFrame>& frame) {
   std::shared_ptr<VideoFrame> rgba;
-#if defined(__ANDROID__)
-  if (frame->storage == VideoFrameStorage::kAndroidSurface) {
+  if (frame->storage == VideoFrameStorage::kAndroidSurface && surface_reader_) {
     rgba = surface_reader_->Read(*frame, config_);
-  } else
-#endif
-  {
+  } else {
     rgba = converter_->Convert(
         frame, static_cast<uint32_t>(VideoFrameStorage::kCpuRgba));
   }

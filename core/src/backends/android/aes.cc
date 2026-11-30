@@ -1,4 +1,4 @@
-#include "backends/android/aes.h"
+#include "base/crypto.h"
 
 #include <mutex>
 
@@ -66,10 +66,17 @@ const Crypto* GetCrypto(JNIEnv* env) {
 
 }  // namespace
 
-bool DecryptAes128(const uint8_t* key,
-                   const uint8_t* iv,
-                   std::vector<uint8_t>* data,
-                   std::string* error) {
+bool DecryptAes128CbcPkcs7(const uint8_t* key,
+                           const uint8_t* iv,
+                           std::vector<uint8_t>* data,
+                           size_t from,
+                           std::string* error) {
+  if (!key || !iv || !data || !error || from > data->size()) {
+    if (error) {
+      *error = "invalid AES-128 decryption input";
+    }
+    return false;
+  }
   JNIEnv* env = AttachedEnv();
   if (!env) {
     *error = "AES-128 HLS needs a Java VM on Android";
@@ -100,7 +107,12 @@ bool DecryptAes128(const uint8_t* key,
   if (env->ExceptionCheck() || !iv_bytes) {
     return failed();
   }
-  jbyteArray input = bytes(data->data(), data->size());
+  const size_t size = data->size() - from;
+  if (size == 0 || size % 16 != 0) {
+    *error = "AES-128 ciphertext is not block-aligned";
+    return false;
+  }
+  jbyteArray input = bytes(data->data() + from, size);
   if (env->ExceptionCheck() || !input) {
     return failed();
   }
@@ -137,9 +149,13 @@ bool DecryptAes128(const uint8_t* key,
   if (env->ExceptionCheck() || !output) {
     return failed();
   }
-  data->resize(static_cast<size_t>(env->GetArrayLength(output)));
-  env->GetByteArrayRegion(output, 0, static_cast<jsize>(data->size()),
-                          reinterpret_cast<jbyte*>(data->data()));
+  const size_t decrypted_size =
+      static_cast<size_t>(env->GetArrayLength(output));
+  data->resize(from + decrypted_size);
+  if (decrypted_size > 0) {
+    env->GetByteArrayRegion(output, 0, static_cast<jsize>(decrypted_size),
+                            reinterpret_cast<jbyte*>(data->data() + from));
+  }
   return !env->ExceptionCheck() || failed();
 }
 
