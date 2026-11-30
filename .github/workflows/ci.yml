@@ -1,12 +1,19 @@
 name: CI
 
 on:
-  push:
   pull_request:
+  schedule:
+    # Monthly full run on main (1st of each month, 03:23 UTC).
+    - cron: '23 3 1 * *'
+  workflow_dispatch:
 
-# Each job runs only for the areas a push or pull request touches
-# (tool/changes.sh; a change to this file or that script runs them all):
-# the ABI check, the core on macOS, Linux and Windows, the parsers'
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Each job runs only for the areas a pull request touches (tool/changes.sh;
+# a scheduled or manual run, or a change to this file or that script, runs
+# them all): the ABI check, the core on macOS, Linux and Windows, the parsers'
 # fuzzers, the Apple builds and the Swift package, the Android SDK on an
 # emulator, the Flutter plugin, the Rust crates.
 
