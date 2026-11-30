@@ -88,7 +88,8 @@ while IFS= read -r f; do
     core/src/pipeline/* | core/src/api/* | core/src/base/*) mark core threads ;;
     core/src/backends/mp4/* | core/src/backends/matroska/* | core/src/backends/mp2t/* | \
       core/src/backends/hls/* | core/src/backends/dash/* | core/src/backends/audio/* | core/src/backends/flv/* | \
-      core/src/backends/legacy/* | core/src/backends/avi/* | core/src/backends/mpegps/* | core/src/media/probing_demuxer.* | \
+      core/src/backends/legacy/* | core/src/backends/avi/* | core/src/backends/mpegps/* | \
+      core/src/media/probing_demuxer.h | core/src/assembly/probing_demuxer.cc | \
       core/src/media/text_subtitle_decoder.* | core/src/media/annexb.* | core/fuzz/* | tool/fuzz.sh)
       mark core parsers ;;
     core/src/backends/apple/*) mark core apple ;;
@@ -97,7 +98,7 @@ while IFS= read -r f; do
     core/src/backends/linux/*) mark core linux ;;
     # The factory picks backends per platform.
     core/src/backends/ffmpeg/*) mark core apple windows linux ;;
-    core/src/media/factory.cc) mark core parsers apple android windows linux ;;
+    core/src/assembly/*) mark core parsers apple android windows linux ;;
     tool/abi_check.py) mark abi ;;
     tool/android_check.sh | tool/android_extension_check.sh | \
       tool/android_compositor_check.py | tool/android_compositor_check_test.py | \

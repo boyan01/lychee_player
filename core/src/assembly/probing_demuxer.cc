@@ -178,7 +178,7 @@ bool ProbingDemuxer::OpenSource(std::unique_ptr<DataSource> source,
   // subtitles other than WebVTT, MPEG-2 video), and the own demuxer may have
   // read anywhere in it.
   // DASH through the own reader in every build: FFmpeg's needs libxml2,
-  // which the shipped FFmpeg does not enable (media/factory.cc).
+  // which the shipped FFmpeg does not enable (assembly/factory.cc).
   if (DashDemuxer::Detect(head, filled)) {
     auto dash = std::make_unique<DashDemuxer>();
     DashDemuxer* opening = dash.get();

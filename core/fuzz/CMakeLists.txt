@@ -44,6 +44,7 @@ add_library(lychee_parsers STATIC
   ${_src}/base/log.cc
   ${_src}/base/time.cc
   ${_src}/base/url.cc
+  ${_src}/assembly/data_source_factory.cc
   ${_src}/media/annexb.cc
   ${_src}/media/codec.cc
   ${_src}/media/data_source.cc
