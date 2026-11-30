@@ -1,6 +1,15 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES'
+      - '*/LICENSE'
+      - '.gitignore'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
@@ -14,10 +23,11 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Pull requests run a fast lane for the areas they touch (tool/changes.sh;
-# draft PRs are skipped). Heavy checks (ASan, TSan, libFuzzer, full Apple
-# shipped-FFmpeg regression, and Android on core-only changes) run in full
-# mode: manual workflow_dispatch (default full=true) or a PR labeled full-ci.
+# Pushes to main and pull requests run a fast lane for the areas they touch
+# (tool/changes.sh; draft PRs and docs-only pushes to main are skipped).
+# Heavy checks (ASan, TSan, libFuzzer, full Apple shipped-FFmpeg regression,
+# and Android on core-only changes) run in full mode: manual workflow_dispatch
+# (default full=true), a PR labeled full-ci, or a commit message with [full ci].
 
 env:
   # Hosted runners are loaded VMs: the realtime cases of tool/regression.sh
@@ -28,11 +38,13 @@ env:
 jobs:
   changes:
     if: >-
+      github.event_name == 'push' ||
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.draft != true &&
        (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))
     runs-on: ubuntu-24.04
     outputs:
+      base: ${{ steps.mode.outputs.base }}
       full: ${{ steps.mode.outputs.full }}
       ffmpeg_changed: ${{ steps.prebuilt.outputs.ffmpeg_changed }}
       prebuilt_url: ${{ steps.prebuilt.outputs.prebuilt_url }}
@@ -53,29 +65,75 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Mode
+      - name: Base and Mode
         id: mode
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          RAW_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           INPUT_FULL: ${{ inputs.full }}
           HAS_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
-          if [ "$EVENT_NAME" = workflow_dispatch ]; then
-            if [ "$INPUT_FULL" = false ]; then
-              echo "full=false" >>"$GITHUB_OUTPUT"
-            else
-              echo "full=true" >>"$GITHUB_OUTPUT"
-            fi
-          elif [ "$HAS_FULL_LABEL" = true ]; then
-            echo "full=true" >>"$GITHUB_OUTPUT"
-          else
-            echo "full=false" >>"$GITHUB_OUTPUT"
-          fi
+          python3 -I - <<'EOF' | tee -a "$GITHUB_OUTPUT"
+          import json, os, subprocess
+
+          event = os.environ["EVENT_NAME"]
+          sha = os.environ["GITHUB_SHA"]
+          base = os.environ.get("RAW_BASE", "")
+          run_id = int(os.environ.get("GITHUB_RUN_ID", "0") or 0)
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          def is_ancestor(a, b):
+              return bool(a and a.strip("0")) and subprocess.run(
+                  ["git", "merge-base", "--is-ancestor", a, b],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+              ).returncode == 0
+
+          # When consecutive pushes to main cancel earlier runs via concurrency,
+          # roll BASE back to the last non-cancelled run so no area is skipped.
+          if event == "push" and is_ancestor(base, sha):
+              try:
+                  out = subprocess.check_output(
+                      ["gh", "api",
+                       f"repos/{repo}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=20"],
+                      text=True
+                  )
+                  runs = [r for r in json.loads(out).get("workflow_runs", [])
+                          if r.get("id") != run_id]
+                  if runs and runs[0].get("head_sha") == base and (
+                      runs[0].get("conclusion") == "cancelled" or runs[0].get("status") != "completed"
+                  ):
+                      for r in runs[1:]:
+                          if r.get("conclusion") in ("success", "failure") and is_ancestor(r.get("head_sha", ""), base):
+                              base = r["head_sha"]
+                              break
+              except Exception:
+                  pass
+
+          print(f"base={base}")
+
+          full = False
+          if event == "workflow_dispatch":
+              full = os.environ.get("INPUT_FULL", "true") != "false"
+          elif os.environ.get("HAS_FULL_LABEL") == "true":
+              full = True
+          else:
+              cmd = (["git", "log", "--format=%B", f"{base}..{sha}"]
+                     if is_ancestor(base, sha)
+                     else ["git", "log", "-1", "--format=%B", sha])
+              msgs = subprocess.check_output(cmd, text=True, errors="replace")
+              if "[full ci]" in msgs.lower():
+                  full = True
+
+          print(f"full={'true' if full else 'false'}")
+          EOF
       - name: Areas
         id: areas
-        # A pull request against its base; a manual run has no base (every area).
+        # A pull request against its base; a push against its resolved base
+        # (including any immediately preceding cancelled push runs); a manual
+        # run has no base (every area).
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ steps.mode.outputs.base }}
         run: tool/changes.sh --github "$BASE" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
       - name: Prebuilt FFmpeg
         id: prebuilt
@@ -120,12 +178,10 @@ jobs:
           python3 -I tool/maven_central_test.py
 
   format:
-    # clang-format on the C, C++ and Objective-C++ lines a pull request
-    # changed; skipped on draft PRs and manual runs (no base to compare with).
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.draft != true &&
-      (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
+    # clang-format on the C, C++ and Objective-C++ lines a push or pull request
+    # changed; skipped when there is no base to compare with (manual runs).
+    needs: changes
+    if: needs.changes.outputs.base != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,7 +194,7 @@ jobs:
           echo "$HOME/.local/bin" >>"$GITHUB_PATH"
       - name: Check
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ needs.changes.outputs.base }}
         run: |
           if [ -z "$BASE" ] || [ -z "${BASE//0/}" ] || ! git merge-base "$BASE" "$GITHUB_SHA" >/dev/null 2>&1; then
             echo "no base to compare with"
@@ -209,7 +265,7 @@ jobs:
           key: ${{ steps.ffmpeg.outputs.key }}
       - name: Check
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ needs.changes.outputs.base }}
           FFMPEG_ROOT: third_party/ffmpeg/linux-x86_64
           CC: clang
           CXX: clang++
@@ -245,7 +301,7 @@ jobs:
           echo "$(brew --prefix llvm)/bin" >>"$GITHUB_PATH"
       - name: Check
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ needs.changes.outputs.base }}
         run: |
           if [ -z "$BASE" ] || [ -z "${BASE//0/}" ]; then
             tool/tidy.sh --all
@@ -274,7 +330,7 @@ jobs:
           fetch-depth: 0
       - name: Check
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ needs.changes.outputs.base }}
         run: |
           clang --version | head -1
           python3 -I tool/abi_check.py "$BASE"
