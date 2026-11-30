@@ -2,17 +2,22 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run full matrix (ASan, TSan, Fuzz, Android, Apple shipped-FFmpeg regression)
+        type: boolean
+        default: true
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Each job runs only for the areas a pull request touches (tool/changes.sh;
-# a manual run, or a change to this file or that script, runs them all):
-# the ABI check, the core on macOS, Linux and Windows, the parsers'
-# fuzzers, the Apple builds and the Swift package, the Android SDK on an
-# emulator, the Flutter plugin, the Rust crates.
+# Pull requests run a fast lane for the areas they touch (tool/changes.sh;
+# draft PRs are skipped). Heavy checks (ASan, TSan, libFuzzer, full Apple
+# shipped-FFmpeg regression, and Android on core-only changes) run in full
+# mode: manual workflow_dispatch (default full=true) or a PR labeled full-ci.
 
 env:
   # Hosted runners are loaded VMs: the realtime cases of tool/regression.sh
@@ -22,9 +27,19 @@ env:
 
 jobs:
   changes:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.draft != true &&
+       (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))
     runs-on: ubuntu-24.04
     outputs:
+      full: ${{ steps.mode.outputs.full }}
+      ffmpeg_changed: ${{ steps.prebuilt.outputs.ffmpeg_changed }}
+      prebuilt_url: ${{ steps.prebuilt.outputs.prebuilt_url }}
+      prebuilt_linux_sha: ${{ steps.prebuilt.outputs.prebuilt_linux_sha }}
+      prebuilt_windows_sha: ${{ steps.prebuilt.outputs.prebuilt_windows_sha }}
       core: ${{ steps.areas.outputs.core }}
+      threads: ${{ steps.areas.outputs.threads }}
       parsers: ${{ steps.areas.outputs.parsers }}
       apple: ${{ steps.areas.outputs.apple }}
       android: ${{ steps.areas.outputs.android }}
@@ -38,13 +53,60 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: Mode
+        id: mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FULL: ${{ inputs.full }}
+          HAS_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            if [ "$INPUT_FULL" = false ]; then
+              echo "full=false" >>"$GITHUB_OUTPUT"
+            else
+              echo "full=true" >>"$GITHUB_OUTPUT"
+            fi
+          elif [ "$HAS_FULL_LABEL" = true ]; then
+            echo "full=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "full=false" >>"$GITHUB_OUTPUT"
+          fi
       - name: Areas
         id: areas
-        # A pull request against its base; a push against the commit it
-        # replaced (none for a new branch: every area).
+        # A pull request against its base; a manual run has no base (every area).
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: tool/changes.sh --github "$BASE" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+      - name: Prebuilt FFmpeg
+        id: prebuilt
+        # Reuse the pinned release's Linux/Windows FFmpeg binaries whenever
+        # FFmpeg's build script, patches and source pins match that release tag.
+        run: |
+          python3 -I - <<'EOF' | tee -a "$GITHUB_OUTPUT"
+          import json, subprocess
+
+          manifest = json.load(open("flutter/prebuilt.json"))
+          tag = manifest["tag"]
+          print(f"prebuilt_url={manifest['url']}/{tag}")
+          print(f"prebuilt_linux_sha={manifest['files']['ffmpeg-linux-x86_64.tar.xz']}")
+          print(f"prebuilt_windows_sha={manifest['files']['ffmpeg-windows-x86_64.zip']}")
+
+          def ffmpeg_pins(ref=None):
+              if ref:
+                  text = subprocess.check_output(["git", "show", f"{ref}:tool/release.sh"], text=True)
+              else:
+                  text = open("tool/release.sh").read()
+              return [l for l in text.splitlines() if l.startswith(("ffmpeg_", "dav1d_"))]
+
+          changed = True
+          if subprocess.run(["git", "rev-parse", "--verify", f"{tag}^{{commit}}"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+              diff = subprocess.run(["git", "diff", "--quiet", tag, "HEAD", "--",
+                                     "tool/build_ffmpeg.sh", "tool/patches/"])
+              if diff.returncode == 0 and ffmpeg_pins(tag) == ffmpeg_pins():
+                  changed = False
+          print(f"ffmpeg_changed={'true' if changed else 'false'}")
+          EOF
 
   packaging:
     needs: changes
@@ -58,8 +120,12 @@ jobs:
           python3 -I tool/maven_central_test.py
 
   format:
-    # clang-format on the C, C++ and Objective-C++ lines a push or pull
-    # request changed; nothing when there is no base to compare with.
+    # clang-format on the C, C++ and Objective-C++ lines a pull request
+    # changed; skipped on draft PRs and manual runs (no base to compare with).
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft != true &&
+      (github.event.action != 'labeled' || github.event.label.name == 'full-ci')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,7 +138,7 @@ jobs:
           echo "$HOME/.local/bin" >>"$GITHUB_PATH"
       - name: Check
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ -z "$BASE" ] || [ -z "${BASE//0/}" ] || ! git merge-base "$BASE" "$GITHUB_SHA" >/dev/null 2>&1; then
             echo "no base to compare with"
@@ -80,67 +146,108 @@ jobs:
           fi
           tool/format.sh --check "$BASE" "$GITHUB_SHA"
 
-  tidy:
-    # tool/tidy.sh on the lines a push or pull request changed, on macOS
-    # (the Apple backends) and on Linux (the Linux backends and
-    # examples/glfw's main_linux.cc, which macOS does not compile).
+  tidy-linux:
+    # tool/tidy.sh on the lines a pull request changed (or all compiled core
+    # code on a manual run), covering core, Linux backends, and examples/glfw's
+    # main_linux.cc.
     needs: changes
-    if: >-
-      needs.changes.outputs.core == 'true' || needs.changes.outputs.apple == 'true' ||
-      needs.changes.outputs.linux == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Install tools
-        if: runner.os == 'macOS'
-        run: |
-          brew install llvm ffmpeg ninja pkg-config glfw
-          echo "$(brew --prefix llvm)/bin" >>"$GITHUB_PATH"
-      - name: Install tools
-        if: runner.os == 'Linux'
         # clang-tidy from PyPI at the major version of Homebrew's LLVM on
         # macOS, so both report the same checks; its wheel names the runner
         # run-clang-tidy.py. The headers of the Linux backends and of
         # main_linux.cc's GLFW, EGL and GLES.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pkg-config nasm meson \
+          extra=()
+          if [ "${{ needs.changes.outputs.ffmpeg_changed }}" = true ]; then
+            extra+=(nasm meson)
+          fi
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config \
             libva-dev libdrm-dev libgnutls28-dev zlib1g-dev libpng-dev libpulse-dev \
-            libglfw3-dev libegl-dev libgles-dev
+            libglfw3-dev libegl-dev libgles-dev "${extra[@]}"
           pipx install clang-tidy==23.1.4
           # Ahead of the runner's /usr/bin/clang-tidy (an older LLVM).
           pipx environment --value PIPX_BIN_DIR >>"$GITHUB_PATH"
-      # The core follows the current FFmpeg API, which apt's (6.1) predates:
-      # the headers of the LGPL build core-linux makes (same cache key).
+      - name: Download prebuilt FFmpeg
+        if: needs.changes.outputs.ffmpeg_changed != 'true'
+        env:
+          URL: ${{ needs.changes.outputs.prebuilt_url }}/ffmpeg-linux-x86_64.tar.xz
+          SHA: ${{ needs.changes.outputs.prebuilt_linux_sha }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ffmpeg-linux-x86_64.tar.xz" "$URL"
+          echo "$SHA  $RUNNER_TEMP/ffmpeg-linux-x86_64.tar.xz" | sha256sum -c -
+          tar xJf "$RUNNER_TEMP/ffmpeg-linux-x86_64.tar.xz" -C "$RUNNER_TEMP"
+          mkdir -p third_party/ffmpeg
+          mv "$RUNNER_TEMP/ffmpeg-linux-x86_64" third_party/ffmpeg/linux-x86_64
       - name: FFmpeg cache key
-        if: runner.os == 'Linux'
+        if: needs.changes.outputs.ffmpeg_changed == 'true'
         id: ffmpeg
         run: |
           inputs="$(cat tool/build_ffmpeg.sh tool/patches/*.patch; grep -E '^(ffmpeg|dav1d)_' tool/release.sh; lsb_release -ds; gcc --version | head -1)"
           echo "key=ffmpeg-linux-$(echo "$inputs" | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: runner.os == 'Linux'
+      - name: Restore FFmpeg cache
+        if: needs.changes.outputs.ffmpeg_changed == 'true'
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/ffmpeg/linux-x86_64
           key: ${{ steps.ffmpeg.outputs.key }}
       - name: Build FFmpeg
-        if: runner.os == 'Linux'
-        run: |
-          tool/release.sh build linux build-sources
-          # A compile database from clang, which clang-tidy reads as its own.
-          printf '%s\n' FFMPEG_ROOT=third_party/ffmpeg/linux-x86_64 CC=clang CXX=clang++ >>"$GITHUB_ENV"
+        if: needs.changes.outputs.ffmpeg_changed == 'true'
+        run: tool/release.sh build linux build-sources
+      - name: Save FFmpeg cache
+        if: needs.changes.outputs.ffmpeg_changed == 'true' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/ffmpeg/linux-x86_64
+          key: ${{ steps.ffmpeg.outputs.key }}
       - name: Check
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          FFMPEG_ROOT: third_party/ffmpeg/linux-x86_64
+          CC: clang
+          CXX: clang++
         run: |
           if [ -z "$BASE" ] || [ -z "${BASE//0/}" ]; then
-            # A new branch has no previous commit: check all compiled core code.
+            tool/tidy.sh --all
+          else
+            if [ "${{ github.event_name }}" = pull_request ]; then
+              BASE="$(git merge-base "$BASE" "$GITHUB_SHA")"
+            fi
+            if git diff --name-only "$BASE" "$GITHUB_SHA" -- .clang-tidy tool/tidy.sh | grep -q .; then
+              tool/tidy.sh --all
+            else
+              tool/tidy.sh "$BASE" "$GITHUB_SHA"
+            fi
+          fi
+
+  tidy-macos:
+    # tool/tidy.sh for the Apple backends; runs on Apple PRs and in full mode
+    # so pure core PRs do not spend an extra macOS runner slot.
+    needs: changes
+    if: >-
+      needs.changes.outputs.apple == 'true' ||
+      (needs.changes.outputs.full == 'true' && needs.changes.outputs.core == 'true')
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install tools
+        run: |
+          brew install llvm ffmpeg ninja pkg-config glfw
+          echo "$(brew --prefix llvm)/bin" >>"$GITHUB_PATH"
+      - name: Check
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE" ] || [ -z "${BASE//0/}" ]; then
             tool/tidy.sh --all
           else
             if [ "${{ github.event_name }}" = pull_request ]; then
@@ -154,9 +261,9 @@ jobs:
           fi
 
   abi:
-    # lychee.h against the last release's and against the push's or pull
-    # request's base (tool/abi_check.py): a change to its ABI, a break or an
-    # addition, needs a LYCHEE_API_VERSION bump with a history line.
+    # lychee.h against the last release's and against the pull request's base
+    # (tool/abi_check.py): a change to its ABI, a break or an addition, needs
+    # a LYCHEE_API_VERSION bump with a history line.
     needs: changes
     if: needs.changes.outputs.abi == 'true'
     runs-on: ubuntu-24.04
@@ -167,23 +274,35 @@ jobs:
           fetch-depth: 0
       - name: Check
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           clang --version | head -1
           python3 -I tool/abi_check.py "$BASE"
 
   core-macos:
-    # Hosted VMs are loaded, so the realtime cases' timing only warns
-    # (REALTIME_ADVISORY=1). Software decoding: VideoToolbox may be missing
-    # on a VM.
+    # Fast lane on macOS: plain regression (one macOS runner slot per PR).
+    # Software decoding: VideoToolbox may be missing on a VM.
     needs: changes
     if: needs.changes.outputs.core == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install tools
+        run: brew install ffmpeg ninja pkg-config glfw
+      - name: Regression
+        run: NO_HW=1 TSAN=0 ASAN=0 tool/regression.sh
+
+  core-macos-sanitizers:
+    # AddressSanitizer+UBSan and ThreadSanitizer on macOS: run in full mode
+    # (manual dispatch or full-ci label) to keep PR feedback fast and avoid
+    # saturating the macOS runner queue.
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.core == 'true'
     runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
-        # ThreadSanitizer; AddressSanitizer with UndefinedBehaviorSanitizer.
-        sanitizer: [none, thread, address]
+        sanitizer: [address, thread]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install tools
@@ -205,25 +324,49 @@ jobs:
       - name: Install tools
         # PulseAudio for the realtime cases: with no sound card it plays to
         # a null sink (auto_null) clocked by the system, so they exercise
-        # the core's PulseAudio sink. nasm, libva, GnuTLS and zlib for the
-        # FFmpeg build.
+        # the core's PulseAudio sink.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build pkg-config nasm meson \
-            libva-dev libdrm-dev libgnutls28-dev zlib1g-dev libpng-dev libpulse-dev pulseaudio
-      # The core follows the current FFmpeg API, which apt's (6.1) predates:
-      # build the one tool/build_ffmpeg.sh makes for the Linux plugin.
+          extra=()
+          if [ "${{ needs.changes.outputs.ffmpeg_changed }}" = true ]; then
+            extra+=(nasm meson)
+          fi
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config \
+            libva-dev libdrm-dev libgnutls28-dev zlib1g-dev libpng-dev libpulse-dev pulseaudio \
+            "${extra[@]}"
+      - name: Download prebuilt FFmpeg
+        if: needs.changes.outputs.ffmpeg_changed != 'true'
+        env:
+          URL: ${{ needs.changes.outputs.prebuilt_url }}/ffmpeg-linux-x86_64.tar.xz
+          SHA: ${{ needs.changes.outputs.prebuilt_linux_sha }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ffmpeg-linux-x86_64.tar.xz" "$URL"
+          echo "$SHA  $RUNNER_TEMP/ffmpeg-linux-x86_64.tar.xz" | sha256sum -c -
+          tar xJf "$RUNNER_TEMP/ffmpeg-linux-x86_64.tar.xz" -C "$RUNNER_TEMP"
+          mkdir -p third_party/ffmpeg
+          mv "$RUNNER_TEMP/ffmpeg-linux-x86_64" third_party/ffmpeg/linux-x86_64
       - name: FFmpeg cache key
+        if: needs.changes.outputs.ffmpeg_changed == 'true'
         id: ffmpeg
         run: |
           inputs="$(cat tool/build_ffmpeg.sh tool/patches/*.patch; grep -E '^(ffmpeg|dav1d)_' tool/release.sh; lsb_release -ds; gcc --version | head -1)"
           echo "key=ffmpeg-linux-$(echo "$inputs" | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore FFmpeg cache
+        if: needs.changes.outputs.ffmpeg_changed == 'true'
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/ffmpeg/linux-x86_64
           key: ${{ steps.ffmpeg.outputs.key }}
       - name: Build FFmpeg
+        if: needs.changes.outputs.ffmpeg_changed == 'true'
         run: tool/release.sh build linux build-sources
+      - name: Save FFmpeg cache
+        if: needs.changes.outputs.ffmpeg_changed == 'true' && steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/ffmpeg/linux-x86_64
+          key: ${{ steps.ffmpeg.outputs.key }}
       - name: FFmpeg for the test media
         # Only generates the media, like Homebrew's on macOS: a GPL build
         # with x264, x265 and SVT-AV1, from the BtbN release the Linux
@@ -248,11 +391,13 @@ jobs:
         run: NO_HW=1 FFMPEG_ROOT=third_party/ffmpeg/linux-x86_64 tool/regression.sh
 
   ffmpeg-windows:
-    # The Windows plugin's FFmpeg, cross-compiled with mingw-w64 as
-    # release.yml does (same runner and cache key, so a release reuses it),
-    # for core-windows to link: it has no FFmpeg of its own.
+    # Only cross-compiles Windows FFmpeg when its build inputs changed since
+    # the release pinned in flutter/prebuilt.json; otherwise core-windows
+    # downloads the release archive directly.
     needs: changes
-    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.windows == 'true'
+    if: >-
+      needs.changes.outputs.ffmpeg_changed == 'true' &&
+      (needs.changes.outputs.core == 'true' || needs.changes.outputs.windows == 'true')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -263,11 +408,19 @@ jobs:
         run: |
           inputs="$(cat tool/build_ffmpeg.sh tool/patches/*.patch; grep -E '^(ffmpeg|dav1d)_' tool/release.sh; x86_64-w64-mingw32-gcc --version | head -1; dpkg -s mingw-w64-x86-64-dev | grep ^Version)"
           echo "key=ffmpeg-windows-$(echo "$inputs" | shasum -a 256 | cut -c1-16)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore FFmpeg cache
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/ffmpeg
           key: ${{ steps.ffmpeg.outputs.key }}
       - run: tool/release.sh build windows build-sources
+      - name: Save FFmpeg cache
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/ffmpeg
+          key: ${{ steps.ffmpeg.outputs.key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ffmpeg-windows-x86_64
@@ -282,13 +435,29 @@ jobs:
     # D3D11 video decoding; its realtime cases only warn (REALTIME_ADVISORY,
     # above).
     needs: [changes, ffmpeg-windows]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.changes.result == 'success' &&
+      (needs.changes.outputs.core == 'true' || needs.changes.outputs.windows == 'true')
     runs-on: windows-2025
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download prebuilt FFmpeg
+        if: needs.changes.outputs.ffmpeg_changed != 'true'
+        env:
+          URL: ${{ needs.changes.outputs.prebuilt_url }}/ffmpeg-windows-x86_64.zip
+          SHA: ${{ needs.changes.outputs.prebuilt_windows_sha }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ffmpeg-windows-x86_64.zip" "$URL"
+          echo "$SHA  $RUNNER_TEMP/ffmpeg-windows-x86_64.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/ffmpeg-windows-x86_64.zip" -d "$RUNNER_TEMP"
+          mkdir -p third_party/ffmpeg
+          mv "$RUNNER_TEMP/ffmpeg-windows-x86_64" third_party/ffmpeg/windows-x86_64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.ffmpeg_changed == 'true'
         with:
           name: ffmpeg-windows-x86_64
           path: third_party/ffmpeg/windows-x86_64
@@ -312,12 +481,12 @@ jobs:
 
   android:
     # The SDK (the AAR with its FFmpeg, as release.yml builds it) and its
-    # example, then on an x86_64 emulator tool/android_check.sh: the core's
-    # unit tests cross-built with the NDK, the FFmpeg-free CLI's audio
-    # timing (MediaCodec), and snapshots of the example
-    # playing in software and through MediaCodec, checked by pixels.
+    # example, then on an x86_64 emulator tool/android_extension_check.sh.
+    # Runs on Android PRs directly, and on core-only changes in full mode.
     needs: changes
-    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.android == 'true'
+    if: >-
+      needs.changes.outputs.android == 'true' ||
+      (needs.changes.outputs.full == 'true' && needs.changes.outputs.core == 'true')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -357,12 +526,20 @@ jobs:
         run: |
           inputs="$(cat tool/build_ffmpeg.sh tool/patches/*.patch; grep -E '^(ffmpeg|dav1d)_' tool/release.sh; echo "$ANDROID_NDK_HOME")"
           echo "key=ffmpeg-android-$(echo "$inputs" | shasum -a 256 | cut -c1-16)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore FFmpeg cache
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/ffmpeg
           key: ${{ steps.ffmpeg.outputs.key }}
       - name: Build the AAR
         run: tool/release.sh build android build-sources
+      - name: Save FFmpeg cache
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/ffmpeg
+          key: ${{ steps.ffmpeg.outputs.key }}
       - name: Build the example
         run: sdk/android/gradlew -p sdk/android :example:assembleDebug
       - name: FFmpeg for the test media
@@ -414,12 +591,9 @@ jobs:
 
   fuzz:
     # The FFmpeg-free parsers under libFuzzer with ASan and UBSan
-    # (tool/fuzz.sh): the inputs they once crashed on, then a minute of
-    # each target. The fuzz project builds the parsers alone, which use no
-    # Apple API, so Linux fuzzes what the Apple builds without FFmpeg
-    # parse. apt's FFmpeg only makes the seeds.
+    # (tool/fuzz.sh): runs in full mode (manual dispatch or full-ci label).
     needs: changes
-    if: needs.changes.outputs.parsers == 'true'
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.parsers == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -454,18 +628,15 @@ jobs:
           if-no-files-found: ignore
 
   apple:
-    # The pod and the Swift package link the xcframeworks; build them from
-    # this commit's core with the LGPL FFmpeg, as release.yml does (same
-    # runner and cache key, so a release reuses the FFmpeg builds). This is
-    # the only job that compiles the core for iOS. The regression then
-    # plays the media matrix through that FFmpeg, which leaves out what the
-    # core does not list (core-macos uses Homebrew's full one); swift test
-    # plays through the Swift package's frame driver. The Flutter steps run
-    # only for changes to the plugin.
+    # Builds the xcframeworks with the LGPL FFmpeg (as release.yml does) and
+    # runs swift test plus Flutter checks when Flutter changed. Runs directly
+    # on Apple/Flutter PRs, and on core-only changes in full mode; the
+    # redundant full regression with the shipped FFmpeg runs only in full mode
+    # (core-macos already runs tool/regression.sh on every core PR).
     needs: changes
     if: >-
-      needs.changes.outputs.core == 'true' || needs.changes.outputs.apple == 'true' ||
-      needs.changes.outputs.flutter == 'true'
+      needs.changes.outputs.apple == 'true' || needs.changes.outputs.flutter == 'true' ||
+      (needs.changes.outputs.full == 'true' && needs.changes.outputs.core == 'true')
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -473,6 +644,7 @@ jobs:
         if: needs.changes.outputs.flutter == 'true'
         with:
           channel: stable
+          cache: true
       - name: Install tools
         # meson builds dav1d into FFmpeg (tool/build_ffmpeg.sh).
         run: brew install meson nasm ninja pkg-config
@@ -481,18 +653,31 @@ jobs:
         run: |
           inputs="$(cat tool/build_ffmpeg.sh tool/apple_framework.sh tool/patches/*.patch; grep -E '^(ffmpeg|dav1d)_' tool/release.sh; xcodebuild -version)"
           echo "key=ffmpeg-apple-$(echo "$inputs" | shasum -a 256 | cut -c1-16)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore FFmpeg cache
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/ffmpeg
           key: ${{ steps.ffmpeg.outputs.key }}
       - name: Build the xcframeworks
         run: tool/release.sh build apple build-sources
-      - name: Regression with the shipped FFmpeg
+      - name: Save FFmpeg cache
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/ffmpeg
+          key: ${{ steps.ffmpeg.outputs.key }}
+      - name: Test media and shipped-FFmpeg regression
         # Homebrew's ffmpeg only generates the media; installed after the
         # shipped FFmpeg is built, so that build cannot find it.
+        # Full regression runs in full mode; PRs generate media only for swift test.
         run: |
           brew install ffmpeg pkg-config
-          NO_HW=1 FFMPEG_ROOT=third_party/ffmpeg/macos-arm64 tool/regression.sh
+          if [ "${{ needs.changes.outputs.full }}" = true ]; then
+            NO_HW=1 FFMPEG_ROOT=third_party/ffmpeg/macos-arm64 tool/regression.sh
+          else
+            MEDIA_ONLY=1 tool/regression.sh
+          fi
       - name: Swift package
         working-directory: sdk/apple
         run: swift test
