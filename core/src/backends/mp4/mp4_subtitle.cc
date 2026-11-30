@@ -8,7 +8,7 @@
 #include <string>
 #include <utility>
 
-#include "backends/hls/hls_playlist.h"
+#include "base/url.h"
 #include "media/subtitle_image.h"
 #include "media/text_subtitle_decoder.h"
 

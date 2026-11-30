@@ -4,7 +4,7 @@
 #include <cctype>
 #include <charconv>
 
-#include "backends/hls/hls_playlist.h"
+#include "base/url.h"
 
 extern "C" {
 #include <libavformat/avformat.h>

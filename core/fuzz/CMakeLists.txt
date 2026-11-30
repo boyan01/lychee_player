@@ -43,6 +43,7 @@ add_library(lychee_parsers STATIC
   ${_src}/backends/mp4/mp4_subtitle.cc
   ${_src}/base/log.cc
   ${_src}/base/time.cc
+  ${_src}/base/url.cc
   ${_src}/media/annexb.cc
   ${_src}/media/codec.cc
   ${_src}/media/data_source.cc

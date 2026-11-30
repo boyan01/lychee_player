@@ -34,6 +34,7 @@ set(LYCHEE_SOURCES
   src/api/c_api.cc
   src/base/log.cc
   src/base/time.cc
+  src/base/url.cc
   src/media/annexb.cc
   src/media/buffer_pool.cc
   src/media/codec.cc
