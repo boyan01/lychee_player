@@ -19,5 +19,5 @@ dependencyResolutionManagement {
 rootProject.name = "lychee-android"
 include(":example")
 if (!providers.gradleProperty("lychee.example.repo").isPresent) {
-    include(":lychee", ":ffmpeg")
+    include(":lychee")
 }

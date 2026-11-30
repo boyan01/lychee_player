@@ -37,11 +37,4 @@ dependencies {
     } else {
         implementation(project(":lychee"))
     }
-    if (providers.gradleProperty("lychee.example.ffmpeg").orNull == "true") {
-        if (published) {
-            implementation("io.github.boyan01.lychee:lychee-ffmpeg:$sdkVersion")
-        } else {
-            implementation(project(":ffmpeg"))
-        }
-    }
 }

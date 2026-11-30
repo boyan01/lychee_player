@@ -15,23 +15,27 @@ core/                 C++ core, no UI toolkit dependency
     media/            backend-neutral interfaces: Demuxer, VideoDecoder,
                       AudioDecoder, AudioSink, FrameConverter
     pipeline/         Player state machine, MediaClock, audio/video renderers
-    backends/ffmpeg/  FFmpeg demuxer and decoders (optional, LYCHEE_WITH_FFMPEG)
-    backends/apple/   CoreAudio output, CVPixelBuffer conversion; without
-                      FFmpeg also VideoToolbox/AudioToolbox decoders, HTTP
+    backends/ffmpeg/  FFmpeg demuxer and decoders (Linux only)
+    backends/apple/   VideoToolbox/AudioToolbox decoders, CoreAudio output,
+                      CVPixelBuffer conversion, NSURLSession HTTP(S)
     backends/audio/   MP3, FLAC, WAV, ADTS and Ogg demuxers
-    backends/flv/     FLV (H.264/AAC) demuxer
+    backends/flv/     FLV (H.264/HEVC/AV1 + AAC, HTTP-FLV live) demuxer
     backends/avi/     AVI/OpenDML demuxer
     backends/mpegps/  MPEG-PS demuxer (MPEG-2; MP2/MP3/DVD AC-3)
+    backends/legacy/  shared indexed-demuxer base for FLV, AVI and MPEG-PS
     backends/media_foundation/ Windows ASF reader and system MFT decoders
-    backends/mp4/     MP4 demuxer and tx3g text for builds without FFmpeg
-    backends/mp2t/    MPEG-TS demuxer: without FFmpeg, and with it on Apple
-    backends/hls/     HLS demuxer (TS, fMP4): without FFmpeg, and with it
-                      on Apple, where FFmpeg takes what these cannot play
+    backends/matroska/ Matroska/WebM demuxer
+    backends/mp4/     MP4 demuxer and tx3g/WebVTT/IMSC subtitle support
+    backends/mp2t/    MPEG-TS demuxer
+    backends/hls/     HLS demuxer (TS, fMP4, AES-128)
     backends/dash/    MPEG-DASH manifests (own XML parser), played by the
-                      HLS demuxer, in every build
-    backends/android/ AAudio output
-    backends/windows/ WASAPI output
-    backends/linux/   PulseAudio (and PipeWire's pulse server) output
+                      HLS demuxer
+    backends/iconv/   subtitle character encoding conversion (macOS, iOS, Linux)
+    backends/android/ MediaCodec decoders, AAudio output, HttpURLConnection
+                      HTTP(S), content://
+    backends/windows/ D3D11 video processor, WASAPI output, WinHTTP HTTP(S)
+    backends/linux/   PulseAudio (and PipeWire's pulse server) output, libpng
+                      subtitle image decoding
     api/              C API implementation
   fuzz/               libFuzzer targets over the parsers (tool/fuzz.sh)
 examples/cli/         headless player for regression testing
@@ -46,53 +50,58 @@ rust/                 lychee-sys (raw bindings, builds the core) and lychee (saf
 
 ## Building the core
 
-Requires CMake, Ninja, pkg-config and FFmpeg development files
-(`brew install cmake ninja pkg-config ffmpeg`). On macOS and
-iOS, `-DLYCHEE_WITH_FFMPEG=OFF` builds without FFmpeg: MP4 (fragmented
-too), Matroska/WebM, MPEG-TS and HLS (TS and fMP4 segments, AES-128,
-audio renditions, WebVTT and fMP4 WebVTT/IMSC subtitle renditions,
-variants as video tracks), from files and http(s)
-URLs, with
-H.264/HEVC (VideoToolbox), AAC, ALAC, MP3, Opus, FLAC and AC-3
-(AudioToolbox) and tx3g subtitles;
+Requires CMake and Ninja (and `pkg-config`, `libpulse-dev`, `libpng-dev`
+and FFmpeg 8+ development libraries on Linux; on macOS, Windows and
+Android, FFmpeg on `PATH` such as `brew install ffmpeg` is only used to
+generate test media for `tool/regression.sh` and compare pixels in
+`tool/frame_check.py`). macOS, iOS, Android and Windows build
+unconditionally without FFmpeg (`core/CMakeLists.txt` enables FFmpeg on
+Linux only): MP4 (fragmented too), Matroska/WebM, MPEG-TS, HLS (TS and
+fMP4 segments, AES-128, audio renditions, WebVTT and fMP4 WebVTT/IMSC
+subtitle renditions, variants as video tracks) and DASH (VOD) play from
+files and http(s) URLs. Apple uses H.264/HEVC (and VP9, plus AV1 on
+hardware-capable chips such as M3 or A17 Pro) via VideoToolbox, and AAC,
+ALAC, MP3, MP2, Opus, FLAC and AC-3 via AudioToolbox, plus tx3g, PGS and
+IMSC subtitles.
 Standalone MP3, FLAC, PCM/float WAV, ADTS AAC and Ogg Opus/FLAC also
-play and seek without FFmpeg. Android additionally decodes Ogg Vorbis;
-Apple and Windows require FFmpeg for Vorbis. MP3 uses Xing/VBRI seek
+play and seek through the internal demuxers. Android and Linux
+additionally decode Ogg Vorbis; Apple and Windows have no system Vorbis
+decoder. MP3 uses Xing/VBRI seek
 information (a byte-rate estimate when absent), FLAC its SEEKTABLE and
 frame timestamps, WAV sample offsets, ADTS a sparse frame index, and
 Ogg page granules. WAV accepts PCM and IEEE float, including compatible
 WAVE_FORMAT_EXTENSIBLE layouts.
-FLV H.264/AAC and AVI H.264/MP3/PCM play without FFmpeg on all three
-platform families. MPEG-4 Part 2 AVI uses Windows or Android system
-decoders where available; the tested Mac's VideoToolbox rejects it.
+FLV (H.264, HEVC, AV1 with AAC, and HTTP-FLV live streams) and AVI
+(H.264, MPEG-4 Part 2, MPEG-2 with MP3/PCM) play through internal readers
+on all platforms. MPEG-4 Part 2 AVI uses Windows or Android system
+decoders where available (and FFmpeg on Linux); the tested Mac's
+VideoToolbox rejects it.
 MPEG-PS reads MPEG-2 video and MP2, MP3 or DVD AC-3 audio. Apple and
-Windows decode these when the system codecs are installed. Android phone
+Windows decode these when the system codecs are installed (and Linux
+through FFmpeg). Android phone
 images can omit MPEG-2 entirely; the Android TV image tested exposes
 MPEG-2 and MP3, but no MP2 or AC-3 decoder. Unsupported tracks are disabled.
-AVI and PS keep native readers with optional FFmpeg enabled, since the
-shipped FFmpeg omits these demuxers and legacy codecs. Windows keeps
-system decoder candidates for their native configs in that mode.
 PS currently selects the first audio stream and needs a finite input.
 FLV, AVI and PS scan headers/packets at open to build an index capped at
 one million packets; payloads stay in the source. Long or HTTP inputs
 can therefore take longer to open.
-`NO_FFMPEG=1 tool/regression.sh` tests it. Set `NATIVE_MPEG2=1` on Windows
+`tool/regression.sh` tests the core. Set `NATIVE_MPEG2=1` on Windows
 with a system MPEG-2 decoder to include its optional cases. Android's
 `ANDROID_SERIAL=... LYCHEE_AUDIO_ONLY=1 tool/android_check.sh` runs the
 CLI audio/legacy-container matrix without an APK; set `NATIVE_MPEG2=1`
 on a TV/device that exposes that decoder. On Windows it plays the same
 containers with H.264, HEVC, VP9 and AV1 (Media Foundation, on the GPU or
-the CPU), AAC,
-MP3, FLAC, ALAC, Opus and AC-3, and text subtitles; the Flutter plugin builds it so with
-`LYCHEE_WITH_FFMPEG=OFF` in the environment of `flutter build windows`.
+the CPU/WARP), AAC,
+MP3, MP2, FLAC, ALAC, Opus and AC-3, and text/PGS/IMSC subtitles; `flutter build windows`
+builds the core from source without FFmpeg.
 Windows ASF (WMV/WMA) uses Media Foundation's content info, splitter,
-indexer and system decoders in both builds. The optional shipped FFmpeg
-has no ASF or WMV/WMA support. Indexless input seeks by replaying from
+indexer and system decoders (`MFAsfDemuxer`).
+Indexless input seeks by replaying from
 the beginning through the system splitter.
 HEVC, VP9 and AV1 require the corresponding Microsoft Store Video
-Extensions. Missing extensions leave that video track unavailable in
-FFmpeg-free builds; builds with FFmpeg keep their decoder fallback.
-Android's plays them with H.264/HEVC and AAC, MP3, Opus, FLAC, ALAC and AC-3
+Extensions. Missing extensions leave that video track unavailable.
+Android plays the same containers with H.264, HEVC, VP8, VP9 and AV1,
+and AAC, MP3, MP2, Opus, FLAC, Vorbis, ALAC and AC-3
 through MediaCodec. AC-3 requires an installed system decoder; when one
 is missing, the audio track is disabled and video continues. Both read http(s) through the system (WinHTTP,
 `HttpURLConnection`). IMSC text keeps paragraph/span timing and line breaks;
@@ -215,8 +224,8 @@ keeps the original P010 planes and color metadata for native HDR callers.
 (`TSAN=1` for a ThreadSanitizer build, `ASAN=1` for AddressSanitizer and
 UndefinedBehaviorSanitizer, `COVERAGE=1` for a line coverage report).
 `tool/format.sh` runs clang-format on the lines a branch changed. `tool/fuzz.sh` fuzzes the
-FFmpeg-free parsers (MP4, Matroska, MPEG-TS, HLS, DASH, MP3, FLAC, WAV, ADTS
-and Ogg, FLV, AVI and MPEG-PS) with libFuzzer under
+internal parsers (MP4, Matroska, MPEG-TS, HLS, DASH, subtitle files, PGS, MP3, FLAC, WAV, ADTS,
+Ogg, FLV, AVI and MPEG-PS) with libFuzzer under
 ASan and UBSan (`FUZZ_TARGET`, `FUZZ_SECONDS`, `JOBS`); on macOS it
 needs Homebrew's LLVM (`brew install llvm`, a development tool only),
 since Apple's clang has no libFuzzer runtime, and clang on Linux. Inputs
@@ -283,7 +292,7 @@ The API 34 phone emulator used for these checks converts YUV with BT.601
 whatever their dataspace, for both hardware and system software decoding.
 HD fails there by its matrix alone; `--matrix bt601` checks the rest
 (frame, pts, rotation, scale). Omit it on a phone, which shows whether
-that path keeps BT.709, and for FFmpeg's software RGB output.
+that path keeps BT.709.
 `--bilinear` converts to RGB at native size, then samples the four source
 pixels around each destination pixel center, as `PixelCopy` does when
 resizing the surface into the bitmap. Without it, the reference keeps
@@ -326,7 +335,7 @@ output and that flag can change flat HDR colors in FFmpeg 9.0.2. The
 reference's SDR flags and all pixel thresholds stay the same.
 `python3 -I tool/frame_check_test.py` checks the HDR reference against
 independently generated in-gamut light. Unspecified source primaries and transfer use
-BT.709 too. The FFmpeg-free Apple H.264/HEVC decoder gives container tags
+BT.709 too. The Apple VideoToolbox H.264/HEVC decoder gives container tags
 priority over the parameter-set format's source tags; absent fields use those
 defaults, rather than VideoToolbox's guessed SD profile.
 A snapshot passes with PSNR at least 28 dB, a
@@ -385,31 +394,20 @@ starts recording); `--samples LOG` compares those lines with the WAV.
 
 ## Apple frameworks
 
-The Flutter plugin's iOS/macOS pod and the Swift package both link prebuilt
-xcframeworks from `flutter/darwin/Frameworks`: `lychee.xcframework` (the
-core, a dynamic framework carrying only `lychee/lychee.h`) and an
-LGPL-only FFmpeg. Build them once, and rebuild `lychee.xcframework` after
-changing `core/` (FFmpeg 9 source tree as `SRC`; `tool/release.sh build
-apple DIR` also downloads and builds it):
+The Flutter plugin's iOS/macOS pod and the Swift package both link the
+prebuilt xcframework from `flutter/darwin/Frameworks`: `lychee.xcframework`
+(the core, built without FFmpeg using VideoToolbox, AudioToolbox and
+internal demuxers; a dynamic framework per slice carrying only
+`lychee/lychee.h`). Build it once (requires CMake and Ninja), and
+rebuild after changing `core/` (`tool/release.sh build apple` runs the
+same script):
 
 ```sh
-for p in macos-arm64 macos-x86_64 ios-arm64 ios-sim-arm64 ios-sim-x86_64; do
-  tool/build_ffmpeg.sh $p SRC
-done
-tool/package_ffmpeg_apple.sh   # FFmpeg xcframeworks
-tool/build_apple.sh            # lychee.xcframework
+tool/build_apple.sh            # flutter/darwin/Frameworks/lychee.xcframework
 ```
 
-Each xcframework has a universal macOS slice, an iOS device slice and one
-simulator slice with both arm64 and x86_64. Leave out platforms you do not
-need; the last two scripts package the ones that were built. The x86_64
-macOS FFmpeg uses assembly only if `nasm` is installed.
-
-`NO_FFMPEG=1 tool/build_apple.sh` builds the core without FFmpeg as
-`lychee_noffmpeg.xcframework` (still `lychee.framework` inside;
-MP4, Matroska/WebM, MPEG-TS and HLS through the core's own demuxers,
-VideoToolbox and AudioToolbox decoders), which needs none of the other
-frameworks. The Flutter plugin uses it by default.
+The xcframework has a universal macOS slice (`arm64` + `x86_64`), an iOS
+device slice (`arm64`) and an iOS simulator slice (`arm64` + `x86_64`).
 
 ## Example apps
 
@@ -435,13 +433,11 @@ the simulator reads `/tmp` of the Mac.
 
 ### Android
 
-The example app (`sdk/android/example`, `:example:assembleDebug`) defaults
-to the base package. Build with `-Plychee.example.ffmpeg=true` to include
-the extension, then pass `--es ffmpeg load` to enable it. The harness also
-accepts `twice`, `concurrent` and `late` to check loading behavior.
-`tool/android_extension_check.sh` consumes the two local Maven publications
-in minified apps, checks frame snapshots with both backends, and checks
-loading failures (including a deliberately missing library).
+The example app (`sdk/android/example`, `:example:assembleDebug`) builds
+against `:lychee` (or a published repo with `-Plychee.example.repo=...`
+and `-Plychee.example.version=...`). `tool/android_check.sh` runs the
+unit tests, audio timing checks and example snapshots on an emulator or
+device.
 
 The example plays the
 `url` intent extra, by default `h264_aac.mp4` from `tool/serve_media.py`
@@ -466,56 +462,41 @@ does what `--seconds 5` does on the desktop.
 The plugin lives in `flutter/`. On iOS and macOS it builds with CocoaPods
 (`darwin/lychee_player.podspec`) or, with Flutter's Swift Package Manager
 integration on, as a Swift package (`darwin/lychee_player/Package.swift`);
-both take the selected Apple frameworks above. The Swift package pulls
-frames through `sdk/apple`'s `LycheeFrameDriver` (`tool/release.sh` copies its
-sources into the published package); the pod cannot depend on a Swift
-package and keeps a port of it.
-
-Android's Gradle script conditionally adds the matching `lychee-ffmpeg`
-AAR and the plugin loads it before Dart creates a player. CocoaPods and
-SwiftPM select either the base Apple core or the FFmpeg-enabled core and
-its dependencies. For the SwiftPM app setting, the final embed phase
-selects the implementation after compiling against the common C ABI.
-It also synchronizes Xcode's app-local debug framework directory, so the
-debugger loads the same core. Downloads are checksum-checked against the
-same release pins and cached under the app's build directory. The script
-does not change the shared pub cache or SwiftPM artifact cache.
-Windows CMake switches its existing backend and DLL
-bundling. Native SDK defaults and the playback API are unchanged.
+both take `lychee.xcframework` above. The Swift package pulls frames
+through `sdk/apple`'s `LycheeFrameDriver` (`tool/release.sh` copies its
+sources into the published package), and `darwin/embed_frameworks.sh`
+embeds `lychee.framework` when invoked from the app's final embed phase
+(as `flutter/example/tool/lychee_apple.sh` does). The pod cannot depend
+on a Swift package and keeps a port of `LycheeFrameDriver`.
 
 Outside this repository (from pub.dev, or a git dependency without local
-builds), the plugin takes the Apple frameworks and the Android AAR from the
+builds), the plugin takes the Apple xcframework and the Android AAR from the
 GitHub release that `flutter/prebuilt.json` pins, downloaded into
 `~/.cache/lychee_player` (SwiftPM's own cache for resolved binary targets;
-the app's derived build directory for the optional embed step) and checked
+the app's derived build directory for `embed_frameworks.sh`) and checked
 against their SHA-256s; `LYCHEE_PREBUILT_URL` names
 a mirror of the release URL (an https one for SwiftPM). Inside it, local
-builds win: the xcframeworks in `flutter/darwin/Frameworks` and the AAR in
+builds win: `lychee.xcframework` in `flutter/darwin/Frameworks` (without
+a `.prebuilt` stamp) and the AAR in
 `sdk/android/build/repo`. Windows and Linux compile the repository's
 `core/`, or in the published package the copy `tool/release.sh` puts into
 `flutter/core` while pub packs it.
 
 ### Per platform
 
-- **macOS and iOS**: the xcframeworks above; macOS 11 and iOS 16 or newer.
+- **macOS and iOS**: `lychee.xcframework` above (FFmpeg-free, MIT/BSD);
+  macOS 11 and iOS 16 or newer.
   The current SDK's libc++ supports nothing older on macOS, and the core
   converts frames with `VTPixelTransferSession` (iOS 16).
-- **Android**: the AAR from the Android library above, published into
-  `sdk/android/build/repo`, where the plugin looks for it first; rerun the
-  publish after changing `core/`. The base AAR has all three supported
-  ABIs and needs minSdk 26 (AAudio); FFmpeg is optional. Native Android
-  hosts can add `lychee-ffmpeg` to their app and call `LycheeFFmpeg.load()`
-  in `Application.onCreate()` before Flutter creates any players.
-- **Windows**: `flutter build windows`. With FFmpeg enabled, the plugin
-  downloads the FFmpeg that `flutter/prebuilt.json` pins (`ffmpeg-windows-x86_64.zip`, the
-  release's decode-only LGPL 2.1 build, 8 MB of DLLs) at configure time and ships its DLLs
-  next to the app; `LYCHEE_FFMPEG_ROOT` (CMake or environment) names a
-  local one instead, e.g. from `tool/build_ffmpeg.sh windows-x86_64 SRC`,
-  which cross-compiles on Linux (`mingw-w64`, `libz-mingw-w64-dev`,
-  `nasm`). To build the core and `examples/cli` alone: `cmake
-  -DDEST=C:/ffmpeg -P flutter/windows/ffmpeg.cmake`, then `cmake -S . -B build
-  -G "Visual Studio 17 2022" -A x64 -DLYCHEE_FFMPEG_ROOT=<printed dir>` and
-  put `<dir>/bin` on `PATH` to run.
+- **Android**: the `io.github.boyan01.lychee:lychee` AAR from the Android
+  library above, published into
+  `sdk/android/build/repo`, where the plugin looks for it first; rerun
+  `sdk/android/gradlew -p sdk/android :lychee:publish` after changing
+  `core/`. The AAR is FFmpeg-free (MIT/BSD), has all three supported
+  ABIs (`armeabi-v7a`, `arm64-v8a`, `x86_64`), and needs minSdk 26 (AAudio).
+- **Windows**: `flutter build windows`. Compiles the core from source
+  without FFmpeg (Media Foundation, WinHTTP, WASAPI, internal demuxers
+  and `MFAsfDemuxer`) and ships `lychee_player.dll` next to the app.
 - **Linux**: `flutter build linux`. The plugin downloads the FFmpeg that
   `flutter/prebuilt.json` pins (`ffmpeg-linux-x86_64.tar.xz` or
   `ffmpeg-linux-arm64.tar.xz`, the release's decode-only LGPL 2.1 build,
@@ -533,24 +514,29 @@ builds win: the xcframeworks in `flutter/darwin/Frameworks` and the AAR in
   `libgtk-3`, `libpulse0` and `libpng16-16` at runtime. The core alone needs FFmpeg 8 or newer, which Ubuntu 22.04
   does not ship: point pkg-config at a prebuilt one
   (`PKG_CONFIG_PATH=<ffmpeg>/lib/pkgconfig`, `LD_LIBRARY_PATH=<ffmpeg>/lib`
-  to run the CLI) and install `libpulse-dev` and `libpng-dev`.
+  to run the CLI, or `-DLYCHEE_FFMPEG_ROOT=...`) and install `libpulse-dev` and `libpng-dev`.
 
-## FFmpeg builds
+## FFmpeg builds (Linux only)
 
-The core's own CMake build (the CLI, the GLFW example,
-`tool/regression.sh`) links the FFmpeg found by pkg-config, which may be a
-GPL build (Homebrew's is); that is for development only. The macOS and iOS
-builds from `tool/build_ffmpeg.sh` are LGPL 2.1+ (the script checks
-configure's license line), and so are the Windows build (Schannel for
-https) and the Linux build (GnuTLS, LGPL 2.1+, the system's). Android is
-LGPL 2.1+ too: FFmpeg provides cleartext HTTP, while HttpURLConnection
-handles HTTPS and javax.crypto decrypts AES-128 HLS (FFmpeg's AES in its
-HLS fallback).
+Only Linux builds and links FFmpeg. On Linux, the core's own CMake build
+(the CLI, the GLFW example, `tool/regression.sh`) links the FFmpeg found
+by `pkg-config` or passed via `-DLYCHEE_FFMPEG_ROOT=...` (`FFMPEG_ROOT=...`
+for scripts).
+The Linux builds from `tool/build_ffmpeg.sh linux-x86_64 SRC` and
+`tool/build_ffmpeg.sh linux-arm64 SRC` are LGPL 2.1+ (the script checks
+`configure`'s license line), using the system's GnuTLS (LGPL 2.1+),
+`libva`, `libva-drm`, `libdrm` and `zlib`. Setting `DAV1D_SOURCE_DIR` in
+the environment (as `tool/release.sh build linux` does) links `dav1d`
+(BSD-2-Clause) statically into `libavcodec` for software AV1 decoding.
 
-`tool/build_ffmpeg.sh` builds only what the core plays: MP4/MOV,
-Matroska/WebM, MPEG-TS, HLS, FLV, Ogg and raw audio files; H.264, HEVC,
-VP8, VP9 and AV1 (AV1 only through VideoToolbox: FFmpeg has no AV1
-software decoder of its own), AAC, MP3, Opus, Vorbis, FLAC, ALAC, AC-3,
-E-AC-3 and PCM; SRT, WebVTT, mov_text, ASS, PGS, DVB and VobSub
-subtitles; file, http(s)
-and AES-128 HLS. Other formats need an entry in its lists.
+`tool/build_ffmpeg.sh` enables only what the Linux backend plays:
+`mov`, `matroska`, `mpegts`, `hls`, `flv`, `ogg`, `mp3`, `aac`, `ac3`,
+`eac3`, `flac`, `wav`, `srt`, `webvtt` and `ass` demuxers;
+H.264, HEVC, VP8, VP9, AV1 (VAAPI hardware + `libdav1d` software),
+MPEG-2 and MPEG-4 video decoders;
+AAC, `aac_latm`, MP3, MP2, Opus, Vorbis, FLAC, ALAC, AC-3, E-AC-3 and
+PCM audio decoders;
+SubRip/SRT, WebVTT, `movtext`, ASS/SSA, `text`, PGS, DVB and VobSub
+subtitle decoders;
+and `file`, `data`, `http`, `https`, `httpproxy`, `tcp`, `tls` and `crypto`
+protocols. Other formats need an entry in its lists.

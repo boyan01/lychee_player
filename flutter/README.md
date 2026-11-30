@@ -6,13 +6,16 @@ A video and audio player for Flutter on Android, iOS, macOS, Windows and
 Linux. It decodes on the GPU with each platform's own decoders and shows
 frames as Flutter textures, without a copy where the platform allows.
 
-- Hardware decoding: MediaCodec, VideoToolbox, Media Foundation and
-  D3D11VA, VAAPI; software when the hardware gives up.
-- MP4, Matroska/WebM, MPEG-TS and HLS (adaptive, AES-128, alternate audio
-  and subtitles), MP3, FLAC, PCM/float WAV, ADTS and Ogg. Windows also
-  plays ASF (WMV/WMA). FLV H.264/AAC, AVI and MPEG-PS have native
-  readers too; AVI and MPEG-PS depend on installed system codecs.
-  Ogg Vorbis needs FFmpeg on Apple and Windows.
+- Hardware decoding: MediaCodec, VideoToolbox, Media Foundation, VAAPI;
+  software when the hardware gives up.
+- MP4, Matroska/WebM, MPEG-TS, HLS (adaptive, AES-128, alternate audio
+  and subtitles) and DASH (VOD), plus MP3, FLAC, PCM/float WAV, ADTS and
+  Ogg (Opus and FLAC everywhere; Vorbis on Android and Linux). Windows
+  also plays ASF (WMV/WMA). FLV (H.264, HEVC or AV1 with AAC, and
+  HTTP-FLV live streams), AVI and MPEG-PS have internal readers too; AVI
+  and MPEG-PS depend on installed system codecs on Android, iOS, macOS
+  and Windows. Linux uses LGPL FFmpeg for additional containers and
+  software/VAAPI decoding.
 - Accurate seeking, rate 0.25x to 4x with pitch kept, gapless looping,
   track selection.
 - Text and bitmap subtitles, metadata and cover art, HDR tone-mapped to
@@ -89,8 +92,8 @@ aspect ratio and rotation (`fit` changes the scaling).
 | `dispose()` | Required: releases the native player. |
 
 Subtitles: text arrives in `value.subtitle` for your app to draw over the
-video. Bitmap subtitles (PGS; DVB and VobSub with FFmpeg) arrive in
-`value.subtitlePictures`, and `LycheeVideo` draws them itself.
+video. Bitmap subtitles (PGS and IMSC images; DVB and VobSub on Linux)
+arrive in `value.subtitlePictures`, and `LycheeVideo` draws them itself.
 
 ### Android TV video output
 
@@ -166,96 +169,42 @@ the headers say which thread each call needs.
 URLs. Local files must be ones the user picked (`file_selector`) or in
 the app's container; other paths fail with "Operation not permitted".
 
+**iOS and macOS (Swift Package Manager)**: Swift Package Manager builds
+need Swift 6.1. Android, iOS, macOS and Windows are all FFmpeg-free
+(MIT/BSD) and use internal demuxers with system decoders.
+
+**Windows**: builds from source without FFmpeg using Media Foundation;
+HEVC, VP9 and AV1 require the corresponding Microsoft Store Video
+Extensions if not already installed.
+
 **Linux**: building needs `libepoxy-dev`, `libpulse-dev` and
-`libpng-dev`. At run time the app needs `libgtk-3-0`, `libpulse0`,
-`libpng16-16`, and for FFmpeg `libva2`, `libva-drm2`, `libdrm2`,
-`libgnutls30` and `zlib1g`. With NVIDIA's driver, an app that quits while
-a video plays can crash in `libnvidia-eglcore`; destroy the window in the
-runner's `shutdown`, as the
+`libpng-dev`, and uses LGPL FFmpeg (linked dynamically). At run time the
+app needs `libgtk-3-0`, `libpulse0`, `libpng16-16`, `libva2`,
+`libva-drm2`, `libdrm2`, `libgnutls30` and `zlib1g`. With NVIDIA's driver,
+an app that quits while a video plays can crash in `libnvidia-eglcore`;
+destroy the window in the runner's `shutdown`, as the
 [example's runner](https://github.com/boyan01/lychee_player/blob/main/flutter/example/linux/runner/my_application.cc)
 does.
 
-## FFmpeg
-
-FFmpeg is off by default on Android, iOS, macOS and Windows: the app is
-smaller and the system's decoders play MP4, Matroska/WebM, MPEG-TS,
-HLS and standalone audio (MP3, FLAC, PCM/float WAV, ADTS and Ogg
-Opus/FLAC; Android also plays Ogg Vorbis). Windows ASF uses system
-decoders in both modes. FLV H.264/AAC also plays without FFmpeg; AVI and
-MPEG-PS need system support for their video and audio codecs. Turn
-FFmpeg on for other formats or codecs the system
-lacks. Linux always uses FFmpeg.
-
-For one build, set the environment variable:
-
-```sh
-LYCHEE_WITH_FFMPEG=ON flutter build apk
-```
-
-To keep the choice in the app, set it once per platform (the environment
-variable still wins):
-
-| Platform | File | Setting |
-| --- | --- | --- |
-| Android | `android/gradle.properties` | `LYCHEE_WITH_FFMPEG=ON` |
-| Windows | `windows/CMakeLists.txt`, before `include(flutter/generated_plugins.cmake)` | `set(LYCHEE_WITH_FFMPEG ON)` |
-| iOS, macOS with CocoaPods | `ios/Podfile`, `macos/Podfile`, before `flutter_install_all_*_pods` | `ENV['LYCHEE_WITH_FFMPEG'] \|\|= 'ON'` |
-| iOS, macOS with Swift Package Manager | `Flutter/LycheePlayer.xcconfig`, one-time setup below | `LYCHEE_PLAYER_FFMPEG = ON` |
-
-Run `flutter clean` after switching.
-
-<details>
-<summary>One-time setup for Swift Package Manager</summary>
-
-Swift Package Manager resolves the plugin before the app's settings are
-known, so a build phase picks the core afterwards:
-
-1. Copy
-   [`tool/lychee_apple.sh`](https://github.com/boyan01/lychee_player/blob/main/flutter/example/tool/lychee_apple.sh)
-   from the example into your app's `tool/`.
-2. Create `ios/Flutter/LycheePlayer.xcconfig` and
-   `macos/Flutter/LycheePlayer.xcconfig` with
-   `LYCHEE_PLAYER_FFMPEG = ON`, and add `#include "LycheePlayer.xcconfig"`
-   to iOS `Flutter/Debug.xcconfig` and `Release.xcconfig`, and macOS
-   `Flutter/Flutter-Debug.xcconfig` and `Flutter-Release.xcconfig`.
-3. In Xcode, append this line to the Runner target's final Flutter embed
-   phase (iOS: **Thin Binary**; macOS: the phase running
-   `macos_assemble.sh embed`):
-
-   ```sh
-   /bin/bash "$FLUTTER_APPLICATION_PATH/tool/lychee_apple.sh"
-   ```
-
-   and add this to the phase's **Output Files**, so incremental builds
-   sign the app again:
-
-   ```text
-   $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/lychee_player_backend
-   ```
-
-4. Keep **User Script Sandboxing** off for Runner, as Flutter's template
-   has it.
-
-Swift Package Manager builds need Swift 6.1. An environment variable set
-in an Xcode scheme reaches only the launched app, not the build.
-
-</details>
-
 ## Downloads during the build
 
-Android, iOS and macOS download the prebuilt core, and Linux (and
-Windows with FFmpeg on) download FFmpeg, from this version's GitHub
-release, checked against SHA-256s pinned in the package. Where GitHub is slow or blocked, point `LYCHEE_PREBUILT_URL` at a
-mirror of `https://github.com/boyan01/lychee_player/releases/download`
-(https for Swift Package Manager). On Windows and Linux,
-`LYCHEE_FFMPEG_ROOT` uses a local FFmpeg instead.
+Android, iOS and macOS download the prebuilt core (`lychee` AAR and
+`lychee.xcframework`), and Linux downloads FFmpeg, from this version's
+GitHub release, checked against SHA-256s pinned in the package. Windows
+and Linux compile the core from source without downloading FFmpeg on
+Windows. Where GitHub is slow or blocked, point `LYCHEE_PREBUILT_URL` at
+a mirror of `https://github.com/boyan01/lychee_player/releases/download`
+(https for Swift Package Manager). On Linux, `LYCHEE_FFMPEG_ROOT` uses a
+local FFmpeg instead (such as from `tool/build_ffmpeg.sh`).
 
 ## License
 
-MIT. FFmpeg is LGPL, built by this project and linked dynamically; each
-release attaches its source. Apps must ship the notices in
-`core/THIRD_PARTY_NOTICES` of this package, which the prebuilt core
-already carries (`lychee.framework`, and
+MIT (with Chromium BSD-3-Clause code in the core). Android, iOS, macOS
+and Windows builds contain no FFmpeg or LGPL code. On Linux, FFmpeg is
+LGPL (v2.1 or later, with BSD-2-Clause dav1d), built by this project and
+linked dynamically; each release attaches its source. Apps must ship the
+applicable notices in `core/THIRD_PARTY_NOTICES` of this package, which
+the prebuilt core already carries (`lychee.framework`, and
 `META-INF/lychee/THIRD_PARTY_NOTICES` in Android APKs).
 
 Source, roadmap and the native SDKs (Swift, Kotlin, Rust):

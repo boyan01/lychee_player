@@ -168,7 +168,6 @@ bool ProbingDemuxer::OpenSource(std::unique_ptr<DataSource> source,
     probing_ = nullptr;
   }
   if (failed) {
-    // FFmpeg's http reads what App Transport Security refuses.
     source.reset();
     return fallback_ && OpenFallback(nullptr, url, "", error);
   }

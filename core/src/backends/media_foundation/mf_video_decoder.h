@@ -16,22 +16,18 @@ namespace lychee {
 
 // H.264, HEVC, VP9 and AV1 through Windows' decoder MFTs on a D3D11 device of
 // their own, on the caller's adapter: Microsoft's H.264 decoder, and the
-// Store's HEVC, VP9 and AV1 extensions where installed. Frames
-// leave like FFmpeg's D3D11VA ones, as shared BGRA textures
-// (D3D11VideoProcessor), or downloaded when the caller takes no textures
-// or gave no adapter. With |hardware| a stream the GPU cannot decode fails
-// at its first frame, and the next decoder takes over. Without it the MFT
-// decodes on the CPU into memory, for builds without FFmpeg where the GPU
-// lacks the codec; the frames are uploaded and converted as decoded ones
-// are, on the adapter's GPU or WARP, so colors and HDR come out the same.
+// Store's HEVC, VP9 and AV1 extensions where installed. Frames leave as
+// shared BGRA textures (D3D11VideoProcessor), or downloaded when the caller
+// takes no textures or gave no adapter. With |hardware| a stream the GPU
+// cannot decode fails at its first frame, and the next decoder takes over.
+// Without it the MFT decodes on the CPU into memory where the GPU lacks the
+// codec; the frames are uploaded and converted as decoded ones are, on the
+// adapter's GPU or WARP, so colors and HDR come out the same.
 //
 // Ported from flutter-airplay's native/backends/windows/windows_video.cpp.
 class MFVideoDecoder : public VideoDecoder {
  public:
-  MFVideoDecoder(uint32_t accepted_storage,
-                 VideoDevice device,
-                 bool hardware,
-                 bool native_only = false);
+  MFVideoDecoder(uint32_t accepted_storage, VideoDevice device, bool hardware);
   ~MFVideoDecoder() override;
 
   // Windows has a decoder for |codec| (HEVC, VP9 and AV1 with their Store
@@ -59,7 +55,6 @@ class MFVideoDecoder : public VideoDecoder {
 
   const VideoDevice device_;
   const bool hardware_;
-  const bool native_only_;
   // Frames go out as textures only if someone can open them.
   const bool output_textures_;
   const bool output_hdr_;

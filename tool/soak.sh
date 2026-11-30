@@ -17,8 +17,8 @@
 #   tool/soak.sh -- COMMAND ARG...    # a platform harness with --soak
 #
 # macOS, Linux, and Windows in Git Bash (CLI= the regression's build, e.g.
-# build-lgpl/examples/cli/lychee_cli.exe, with FFmpeg's DLLs on PATH;
-# MEDIA_DIR as C:/...). Run tool/regression.sh (or MEDIA_ONLY=1) first for
+# build-lgpl/examples/cli/lychee_cli on Linux or build/examples/cli/lychee_cli.exe
+# on Windows; MEDIA_DIR as C:/...). Run tool/regression.sh (or MEDIA_ONLY=1) first for
 # the build and the media.
 set -u
 

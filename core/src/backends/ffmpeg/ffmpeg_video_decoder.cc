@@ -6,14 +6,7 @@
 
 #include "base/log.h"
 
-#if defined(__APPLE__)
-#include "backends/apple/pixel_buffer.h"
-#elif defined(_WIN32)
-#include <d3d11_4.h>
-#include <wrl/client.h>
-
-#include "backends/windows/d3d11_video_processor.h"
-#elif defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__)
 #define LYCHEE_VAAPI 1
 #include <string>
 
@@ -24,9 +17,7 @@ extern "C" {
 #include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
-#if defined(_WIN32)
-#include <libavutil/hwcontext_d3d11va.h>
-#elif defined(LYCHEE_VAAPI)
+#if defined(LYCHEE_VAAPI)
 #include <libavutil/hwcontext_drm.h>
 #endif
 }
@@ -36,59 +27,14 @@ namespace lychee {
 namespace {
 
 AVHWDeviceType PlatformHardwareDeviceType() {
-#if defined(__APPLE__)
-  return AV_HWDEVICE_TYPE_VIDEOTOOLBOX;
-#elif defined(_WIN32)
-  return AV_HWDEVICE_TYPE_D3D11VA;
-#elif defined(LYCHEE_VAAPI)
+#if defined(LYCHEE_VAAPI)
   return AV_HWDEVICE_TYPE_VAAPI;
 #else
   return AV_HWDEVICE_TYPE_NONE;
 #endif
 }
 
-#if defined(_WIN32)
-// FFmpeg's D3D11VA device on |adapter|: av_hwdevice_ctx_create() only takes
-// an adapter index.
-int CreateD3D11VADevice(IDXGIAdapter* adapter, AVBufferRef** result) {
-  Microsoft::WRL::ComPtr<ID3D11Device> device;
-  if (FAILED(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr,
-                               D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0,
-                               D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
-    return AVERROR_EXTERNAL;
-  }
-  // As av_hwdevice_ctx_create() does for the devices it creates.
-  Microsoft::WRL::ComPtr<ID3D11Multithread> multithread;
-  if (SUCCEEDED(device.As(&multithread))) {
-    multithread->SetMultithreadProtected(TRUE);
-  }
-  AVBufferRef* context = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
-  if (!context) {
-    return AVERROR(ENOMEM);
-  }
-  auto* hw = reinterpret_cast<AVHWDeviceContext*>(context->data);
-  // FFmpeg releases it with the context.
-  static_cast<AVD3D11VADeviceContext*>(hw->hwctx)->device = device.Detach();
-  int ret = av_hwdevice_ctx_init(context);
-  if (ret < 0) {
-    av_buffer_unref(&context);
-    return ret;
-  }
-  *result = context;
-  return 0;
-}
-
-// The DXGI color space of a decoded frame, for the video processor.
-// AVColor* values are the H.273 code points.
-DXGI_COLOR_SPACE_TYPE FrameColorSpace(const AVFrame* frame) {
-  ColorInfo color;
-  color.primaries = static_cast<uint8_t>(frame->color_primaries);
-  color.transfer = static_cast<uint8_t>(frame->color_trc);
-  color.matrix = static_cast<uint8_t>(frame->colorspace);
-  color.full_range = frame->color_range == AVCOL_RANGE_JPEG;
-  return DxgiColorSpace(color, frame->height);
-}
-#elif defined(LYCHEE_VAAPI)
+#if defined(LYCHEE_VAAPI)
 // Frames that the decoder's surfaces are held by outside it: the renderer's
 // queue, the frame on screen and the one the caller still draws from.
 // VAAPI surface pools do not grow.
@@ -220,7 +166,7 @@ FFmpegVideoDecoder::FFmpegVideoDecoder(bool hardware,
                                        uint32_t accepted_storage,
                                        VideoDevice device)
     : hardware_(hardware),
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+#if defined(__linux__) && !defined(__ANDROID__)
       accepted_storage_(accepted_storage),
 #endif
       // swscale writes either order at the same cost; choosing the caller's
@@ -276,7 +222,7 @@ bool FFmpegVideoDecoder::Initialize(const VideoConfig& config,
     if (!InitializeHardware(codec, error)) {
       return false;
     }
-    // Avoid host frame threads ahead of VAAPI/D3D11VA's own pipelining.
+    // Avoid host frame threads ahead of VAAPI's own pipelining.
     // LOW_DELAY below applies to hardware too; their reference surface
     // pools are not an additional presentation queue.
     context_->thread_count = 1;
@@ -324,12 +270,7 @@ bool FFmpegVideoDecoder::InitializeHardware(const AVCodec* codec,
     return false;
   }
   int ret;
-#if defined(_WIN32)
-  if (device_.type == VideoDevice::Type::kD3D11Adapter) {
-    ret = CreateD3D11VADevice(static_cast<IDXGIAdapter*>(device_.handle.get()),
-                              &hw_device_context_);
-  } else
-#elif defined(LYCHEE_VAAPI)
+#if defined(LYCHEE_VAAPI)
   if (device_.type == VideoDevice::Type::kDrmRenderNode) {
     ret = av_hwdevice_ctx_create(
         &hw_device_context_, hw_device_type_,
@@ -386,20 +327,6 @@ bool FFmpegVideoDecoder::Decode(const EncodedPacket& packet,
     consecutive_errors_++;
   }
   ReceiveFrames(output);
-#if defined(_WIN32)
-  // After a GPU reset every call fails, or frames silently fail to convert;
-  // report it at once so the renderer can rebuild on a new device.
-  if (hardware_output_ && hw_device_context_) {
-    auto* hw = reinterpret_cast<AVHWDeviceContext*>(hw_device_context_->data);
-    ID3D11Device* device =
-        static_cast<AVD3D11VADeviceContext*>(hw->hwctx)->device;
-    HRESULT reason = device->GetDeviceRemovedReason();
-    if (FAILED(reason)) {
-      LOGW("D3D11 device removed: 0x%08lx", static_cast<unsigned long>(reason));
-      return false;
-    }
-  }
-#endif
   return consecutive_errors_ < kMaxConsecutiveDecodeErrors;
 }
 
@@ -431,36 +358,7 @@ std::shared_ptr<VideoFrame> FFmpegVideoDecoder::CreateFrame(AVFrame* frame) {
          av_get_pix_fmt_name(static_cast<AVPixelFormat>(frame->format)));
   }
   std::shared_ptr<VideoFrame> result;
-#if defined(__APPLE__)
-  if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
-    ColorInfo color;
-    color.primaries = static_cast<uint8_t>(frame->color_primaries);
-    color.transfer = static_cast<uint8_t>(frame->color_trc);
-    color.matrix = static_cast<uint8_t>(frame->colorspace);
-    result = WrapPixelBuffer(frame->data[3], &color);
-  }
-#elif defined(_WIN32)
-  if (frame->format == AV_PIX_FMT_D3D11 &&
-      device_.type == VideoDevice::Type::kD3D11Adapter &&
-      (accepted_storage_ &
-       (static_cast<uint32_t>(VideoFrameStorage::kD3D11Texture) |
-        static_cast<uint32_t>(VideoFrameStorage::kD3D11TextureHdr)))) {
-    if (!d3d11_processor_) {
-      d3d11_processor_ = std::make_unique<D3D11VideoProcessor>();
-    }
-    // data[0] is a texture array, data[1] the index in it.
-    result = d3d11_processor_->Convert(
-        reinterpret_cast<ID3D11Texture2D*>(frame->data[0]),
-        static_cast<UINT>(reinterpret_cast<intptr_t>(frame->data[1])),
-        frame->width, frame->height, FrameColorSpace(frame),
-        (accepted_storage_ &
-         static_cast<uint32_t>(VideoFrameStorage::kD3D11TextureHdr)) != 0);
-    if (!result && !logged_d3d11_fallback_) {
-      logged_d3d11_fallback_ = true;
-      LOGW("cannot convert D3D11 frames on the GPU, downloading them");
-    }
-  }
-#elif defined(LYCHEE_VAAPI)
+#if defined(LYCHEE_VAAPI)
   if (frame->format == AV_PIX_FMT_VAAPI &&
       device_.type == VideoDevice::Type::kDrmRenderNode &&
       (accepted_storage_ & static_cast<uint32_t>(VideoFrameStorage::kDmabuf))) {

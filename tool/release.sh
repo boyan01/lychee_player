@@ -10,15 +10,15 @@
 #                                      and dav1d sources into DIR (release
 #                                      assets too: the LGPL asks for the
 #                                      source)
-#   tool/release.sh build apple|android|linux|windows SOURCES
-#                                      build FFmpeg (matching fingerprints
-#                                      in third_party are kept) and the
-#                                      xcframeworks or the AAR; linux and
-#                                      windows build only FFmpeg (the
-#                                      plugins compile the core), linux for
-#                                      this machine's architecture, windows
-#                                      cross-compiled on Linux (mingw-w64)
-#   tool/release.sh pack apple|android|linux|windows OUT
+#   tool/release.sh build apple|android
+#                                      build lychee.xcframework or the
+#                                      Android AAR
+#   tool/release.sh build linux SOURCES
+#                                      build Linux FFmpeg (matching
+#                                      fingerprints in third_party are kept)
+#                                      for this machine's architecture (the
+#                                      plugin compiles the core)
+#   tool/release.sh pack apple|android|linux OUT
 #                                      write the release assets into OUT
 #   tool/release.sh pin OUT            pin OUT's assets in flutter/prebuilt.json
 #                                      and Package.swift
@@ -28,14 +28,12 @@
 #                                      the iOS simulator (with CocoaPods and
 #                                      with Swift Package Manager) and
 #                                      Android; in Git Bash on Windows for
-#                                      Windows (OUT needs only
-#                                      ffmpeg-windows-x86_64.zip there);
-#                                      on Linux for Linux (only this
-#                                      architecture's ffmpeg-linux-*.tar.xz)
+#                                      Windows; on Linux for Linux (only
+#                                      this architecture's
+#                                      ffmpeg-linux-*.tar.xz)
 #   tool/release.sh sbom OUT           write OUT/lychee_player-VERSION.spdx.json,
 #                                      an SPDX 2.3 SBOM of OUT's assets: what
-#                                      each holds (the core, FFmpeg, dav1d,
-#                                      zlib and mingw-w64's runtime, as
+#                                      each holds (the core, FFmpeg, dav1d, as
 #                                      THIRD_PARTY_NOTICES lists) and the pins
 #                                      of their sources
 #   tool/release.sh verify             download what prebuilt.json pins from
@@ -44,16 +42,12 @@
 #   tool/release.sh notes              print the CHANGELOG section of the
 #                                      pubspec's version
 #
-# The assets: NAME.xcframework.zip for the six Apple frameworks (what
-# SwiftPM's binaryTarget takes; the pod unzips the same files) and
-# lychee_noffmpeg, the core without FFmpeg (the Swift package's NoFFmpeg
-# trait),
-# lychee-VERSION and lychee-ffmpeg-VERSION .aar and .pom (the Flutter plugin
-# takes the base AAR and lays it out as a Maven
-# repository), ffmpeg-windows-x86_64.zip (the Windows plugin's FFmpeg:
-# bin/*.dll, lib/*.lib, include/), ffmpeg-linux-x86_64.tar.xz and
-# ffmpeg-linux-arm64.tar.xz (the Linux plugin's: lib/*.so*, include/; each
-# built on its architecture), and the source archives.
+# The assets: lychee.xcframework.zip (what SwiftPM's binaryTarget takes;
+# the pod unzips the same file), lychee-VERSION .aar, .pom, -sources.jar
+# and -javadoc.jar (the Flutter plugin takes the AAR and lays it out as
+# a Maven repository), ffmpeg-linux-x86_64.tar.xz and
+# ffmpeg-linux-arm64.tar.xz (the Linux plugin's FFmpeg: lib/*.so*,
+# include/; each built on its architecture), and the source archives.
 #
 # pub packs flutter/ only, and the Windows and Linux plugins compile the
 # core: while pub runs, flutter/core is a copy of core/ (gitignored there;
@@ -64,16 +58,11 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 pubspec="$root/flutter/pubspec.yaml"
 manifest="$root/flutter/prebuilt.json"
-frameworks=(lychee libavformat libavcodec libswresample libswscale libavutil)
-# What the release has besides: the core without FFmpeg, for SwiftPM only.
-release_frameworks=("${frameworks[@]}" lychee_noffmpeg)
-apple_platforms=(macos-arm64 macos-x86_64 ios-arm64 ios-sim-arm64 ios-sim-x86_64)
-android_platforms=(android-arm64-v8a android-armeabi-v7a android-x86_64)
 
 ffmpeg_version=9.0.2
 ffmpeg_sha256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
 ffmpeg_url=https://ffmpeg.org/releases/ffmpeg-$ffmpeg_version.tar.xz
-# Software AV1 on every platform (tool/build_ffmpeg.sh).
+# Software AV1 on Linux (tool/build_ffmpeg.sh).
 dav1d_version=1.5.4
 dav1d_sha256=686616b7c69eb88d44459391ab25cac13b6647a3b288835c5784e71c1514a5c5
 dav1d_url=https://downloads.videolan.org/pub/videolan/dav1d/$dav1d_version/dav1d-$dav1d_version.tar.xz
@@ -145,8 +134,7 @@ cmd_sources() {
   download "$ffmpeg_url" "$dir/$f" "$ffmpeg_sha256" "$(released_source "$f")"
   f="dav1d-$dav1d_version.tar.xz"
   download "$dav1d_url" "$dir/$f" "$dav1d_sha256" "$(released_source "$f")"
-  cp "$root/tool/patches/ffmpeg-hls-subtitle-buffers.patch" \
-    "$root/tool/patches/ffmpeg-hls-https-io-open.patch" "$dir/"
+  cp "$root/tool/patches/ffmpeg-hls-subtitle-buffers.patch" "$dir/"
 }
 
 # Linux FFmpeg is built natively, for this machine's architecture.
@@ -168,7 +156,7 @@ build_ffmpeg() {
   fingerprint="$({
     printf '%s\n' "$platform" "$ffmpeg_sha256"
     printf '%s\n' "${DAV1D_SOURCE_DIR:+$dav1d_sha256}"
-    cat "$root/tool/build_ffmpeg.sh" "$root/tool/apple_framework.sh" "$root"/tool/patches/*.patch
+    cat "$root/tool/build_ffmpeg.sh" "$root"/tool/patches/*.patch
     # configure also accepts these environment overrides.
     printf '%s\n' "${CC:-}" "${CXX:-}" "${CFLAGS:-}" "${CPPFLAGS:-}" "${LDFLAGS:-}"
   } | shasum -a 256 | cut -d' ' -f1)"
@@ -177,8 +165,6 @@ build_ffmpeg() {
     echo "FFmpeg $platform: reusing matching build"
     return
   fi
-  # Intel assembly is needed only when building, not when reusing it.
-  [ "$platform" != macos-x86_64 ] || command -v nasm >/dev/null || die "macos-x86_64 needs nasm"
   echo "FFmpeg $platform: rebuilding (missing or changed fingerprint)"
   rm -f "$stamp"
   "$root/tool/build_ffmpeg.sh" "$@"
@@ -186,77 +172,49 @@ build_ffmpeg() {
 }
 
 cmd_build() {
-  local target="${1:?apple, android, linux or windows}" sources src p
-  cmd_sources "${2:?sources dir}"
-  sources="$(cd "$2" && pwd)"
-  # Keep extraction tied to the archive too: a changed pin with the same
-  # version must not rebuild from the previous extracted source.
-  src="$root/build-ffmpeg/src/$ffmpeg_sha256"
-  mkdir -p "$src"
-  [ -d "$src/ffmpeg-$ffmpeg_version" ] || tar xJf "$sources/ffmpeg-$ffmpeg_version.tar.xz" -C "$src"
-  local dav1d="$root/build-ffmpeg/src/dav1d-$dav1d_sha256"
-  mkdir -p "$dav1d"
-  [ -d "$dav1d/dav1d-$dav1d_version" ] || tar xJf "$sources/dav1d-$dav1d_version.tar.xz" -C "$dav1d"
+  local target="${1:?apple, android or linux}" sources src dav1d p
   case "$target" in
     apple)
-      for p in "${apple_platforms[@]}"; do
-        DAV1D_SOURCE_DIR="$dav1d/dav1d-$dav1d_version" build_ffmpeg "$p" "$src/ffmpeg-$ffmpeg_version"
-      done
-      "$root/tool/package_ffmpeg_apple.sh"
       "$root/tool/build_apple.sh"
-      NO_FFMPEG=1 "$root/tool/build_apple.sh"
       ;;
     android)
-      for p in "${android_platforms[@]}"; do
-        DAV1D_SOURCE_DIR="$dav1d/dav1d-$dav1d_version" \
-          build_ffmpeg "$p" "$src/ffmpeg-$ffmpeg_version"
-      done
-      "$root/sdk/android/gradlew" -p "$root/sdk/android" :lychee:publish :ffmpeg:publish
+      "$root/sdk/android/gradlew" -p "$root/sdk/android" :lychee:publish
       ;;
     linux)
+      cmd_sources "${2:?sources dir}"
+      sources="$(cd "$2" && pwd)"
+      # Keep extraction tied to the archive too: a changed pin with the same
+      # version must not rebuild from the previous extracted source.
+      src="$root/build-ffmpeg/src/$ffmpeg_sha256"
+      mkdir -p "$src"
+      [ -d "$src/ffmpeg-$ffmpeg_version" ] || tar xJf "$sources/ffmpeg-$ffmpeg_version.tar.xz" -C "$src"
+      dav1d="$root/build-ffmpeg/src/dav1d-$dav1d_sha256"
+      mkdir -p "$dav1d"
+      [ -d "$dav1d/dav1d-$dav1d_version" ] || tar xJf "$sources/dav1d-$dav1d_version.tar.xz" -C "$dav1d"
       p="$(linux_platform)"
       DAV1D_SOURCE_DIR="$dav1d/dav1d-$dav1d_version" build_ffmpeg "$p" "$src/ffmpeg-$ffmpeg_version"
-      ;;
-    windows)
-      DAV1D_SOURCE_DIR="$dav1d/dav1d-$dav1d_version" build_ffmpeg windows-x86_64 "$src/ffmpeg-$ffmpeg_version"
       ;;
     *) die "unknown target $target" ;;
   esac
 }
 
 cmd_pack() {
-  local target="${1:?apple, android, linux or windows}" out f v stage artifact suffix
+  local target="${1:?apple, android or linux}" out f v stage
   mkdir -p "${2:?out}"
   out="$(cd "$2" && pwd)"
   case "$target" in
     apple)
-      for f in "${release_frameworks[@]}"; do
-        [ -d "$root/flutter/darwin/Frameworks/$f.xcframework" ] || die "no $f.xcframework; run tool/release.sh build apple"
-        rm -f "$out/$f.xcframework.zip"
-        # -y keeps the symlinks of the macOS framework bundles.
-        (cd "$root/flutter/darwin/Frameworks" && zip -qry "$out/$f.xcframework.zip" "$f.xcframework" -x '*.DS_Store')
-      done
+      [ -d "$root/flutter/darwin/Frameworks/lychee.xcframework" ] || die "no lychee.xcframework; run tool/release.sh build apple"
+      rm -f "$out/lychee.xcframework.zip"
+      # -y keeps the symlinks of the macOS framework bundles.
+      (cd "$root/flutter/darwin/Frameworks" && zip -qry "$out/lychee.xcframework.zip" lychee.xcframework -x '*.DS_Store')
       ;;
     android)
       v="$(version)"
-      for artifact in lychee lychee-ffmpeg; do
-        for f in "$artifact-$v.aar" "$artifact-$v.pom" "$artifact-$v-sources.jar" "$artifact-$v-javadoc.jar"; do
-          cp "$root/sdk/android/build/repo/io/github/boyan01/lychee/$artifact/$v/$f" "$out/" ||
-            die "no $f; run tool/release.sh build android"
-        done
+      for f in "lychee-$v.aar" "lychee-$v.pom" "lychee-$v-sources.jar" "lychee-$v-javadoc.jar"; do
+        cp "$root/sdk/android/build/repo/io/github/boyan01/lychee/lychee/$v/$f" "$out/" ||
+          die "no $f; run tool/release.sh build android"
       done
-      ;;
-    windows)
-      # What MSVC builds need, in one directory named like the zip.
-      f="$root/third_party/ffmpeg/windows-x86_64"
-      [ -d "$f/bin" ] || die "no Windows FFmpeg; run tool/release.sh build windows"
-      stage="$(mktemp -d)"
-      mkdir -p "$stage/ffmpeg-windows-x86_64/lib"
-      cp -R "$f/bin" "$f/include" "$stage/ffmpeg-windows-x86_64/"
-      cp "$f"/lib/*.lib "$stage/ffmpeg-windows-x86_64/lib/"
-      rm -f "$out/ffmpeg-windows-x86_64.zip"
-      (cd "$stage" && zip -qr "$out/ffmpeg-windows-x86_64.zip" ffmpeg-windows-x86_64)
-      rm -rf "$stage"
       ;;
     linux)
       # The libraries with their symlinks (lib*.so for linking, lib*.so.N
@@ -282,19 +240,16 @@ cmd_pin() {
   local out v
   out="$(cd "${1:?out}" && pwd)"
   v="$(version)"
-  python3 -I - "$out" "v$v" "$manifest" "$root/Package.swift" "${release_frameworks[@]}" <<'EOF'
+  python3 -I - "$out" "v$v" "$manifest" "$root/Package.swift" <<'EOF'
 import hashlib, json, pathlib, re, sys
 
 out, tag, manifest, package = (pathlib.Path(a) for a in sys.argv[1:5])
 tag = str(tag)
-frameworks = sys.argv[5:]
 version = tag[1:]
-names = [f"{f}.xcframework.zip" for f in frameworks] + [
+names = [
+    "lychee.xcframework.zip",
     f"lychee-{version}.aar", f"lychee-{version}.pom",
-    f"lychee-ffmpeg-{version}.aar", f"lychee-ffmpeg-{version}.pom",
     f"lychee-{version}-sources.jar", f"lychee-{version}-javadoc.jar",
-    f"lychee-ffmpeg-{version}-sources.jar", f"lychee-ffmpeg-{version}-javadoc.jar",
-    "ffmpeg-windows-x86_64.zip",
     "ffmpeg-linux-x86_64.tar.xz", "ffmpeg-linux-arm64.tar.xz"]
 missing = [n for n in names if not (out / n).is_file()]
 if missing:
@@ -306,13 +261,17 @@ data["tag"] = tag
 data["files"] = files
 manifest.write_text(json.dumps(data, indent=2) + "\n")
 
-checksums = "".join(f'    "{f}": "{files[f + ".xcframework.zip"]}",\n' for f in frameworks)
-block = (f'let release = (\n  url: "{data["url"]}/{tag}",\n'
-         f'  checksums: [\n{checksums}  ]\n)\n')
 text = package.read_text()
-text, n = re.subn(r"let release = \(\n.*?\n\)\n", lambda _: block, text, count=1, flags=re.S)
-if n != 1:
+m = re.search(r"let release = \(\n(.*?)\n\)\n", text, flags=re.S)
+if not m:
     sys.exit(f"release.sh: no release block in {package}")
+if "checksums:" in m.group(1):
+    block = (f'let release = (\n  url: "{data["url"]}/{tag}",\n'
+             f'  checksums: [\n    "lychee": "{files["lychee.xcframework.zip"]}",\n  ]\n)\n')
+else:
+    block = (f'let release = (\n  url: "{data["url"]}/{tag}",\n'
+             f'  checksum: "{files["lychee.xcframework.zip"]}"\n)\n')
+text = text[:m.start()] + block + text[m.end():]
 package.write_text(text)
 EOF
   echo "pinned $(ls "$out" | wc -l | tr -d ' ') files of v$v"
@@ -370,12 +329,10 @@ cmd_check() {
     return
   fi
 
-  for f in "${release_frameworks[@]}"; do
-    pinned="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][sys.argv[2]])' \
-      "$manifest" "$f.xcframework.zip")"
-    [ "$(cd "$tmp" && swift package compute-checksum "$out/$f.xcframework.zip")" = "$pinned" ] ||
-      die "SwiftPM's checksum of $f.xcframework.zip is not the pinned one"
-  done
+  pinned="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][sys.argv[2]])' \
+    "$manifest" lychee.xcframework.zip)"
+  [ "$(cd "$tmp" && swift package compute-checksum "$out/lychee.xcframework.zip")" = "$pinned" ] ||
+    die "SwiftPM's checksum of lychee.xcframework.zip is not the pinned one"
 
   create_app macos,ios,android
   # The plugin's minimums (flutter/README.md).
@@ -387,64 +344,60 @@ cmd_check() {
   [ ! -f macos/Podfile ] || sed -i.bak -E "s/^#? *platform :osx, .*/platform :osx, '11.0'/" macos/Podfile
   [ ! -f ios/Podfile ] || sed -i.bak -E "s/^#? *platform :ios, .*/platform :ios, '16.0'/" ios/Podfile
 
-  # Build both backend selections with ordinary Flutter commands. Changing
-  # the process environment alone does not invalidate CocoaPods' lock files.
-  local backend
-  for backend in OFF ON; do
-    export LYCHEE_WITH_FFMPEG="$backend"
-    flutter clean >"$tmp/clean-$backend.log" 2>&1
-    swift_package_manager false
-    check_apple "CocoaPods-$backend" "$backend"
-    # SwiftPM takes HTTPS only; use the already checksum-checked assets by path.
-    if [ ! -d "$pkg/darwin/lychee_player/Frameworks" ]; then
-      for f in "${release_frameworks[@]}"; do
-        unzip -q "$out/$f.xcframework.zip" -d "$pkg/darwin/lychee_player/Frameworks"
-      done
-    fi
-    flutter clean >"$tmp/clean-spm-$backend.log" 2>&1
-    swift_package_manager true
-    for f in macos/Flutter/LycheePlayer.xcconfig ios/Flutter/LycheePlayer.xcconfig; do
-      printf 'LYCHEE_PLAYER_FFMPEG = %s\n' "$backend" >"$f"
-    done
-    unset LYCHEE_WITH_FFMPEG
-    check_apple "SwiftPM-app-$backend" "$backend"
-    export LYCHEE_WITH_FFMPEG="$backend"
-    for f in build/macos/Build/Products/Debug/lychee_check.app/Contents/MacOS build/ios/iphonesimulator/Runner.app; do
-      { nm "$f"/* 2>/dev/null || true; } | grep -q LycheeFrameDriver || die "$f does not use sdk/apple's LycheeFrameDriver"
-    done
-    echo "== Android (FFmpeg=$backend)"
-    env 'ORG_GRADLE_PROJECT_kotlin.compiler.execution.strategy=in-process' \
-      flutter build apk --debug >"$tmp/android-$backend.log" 2>&1 ||
-      { tail -40 "$tmp/android-$backend.log"; die "Android build failed"; }
-    check_apk_abis build/app/outputs/flutter-apk/app-debug.apk
-    unzip -Z1 build/app/outputs/flutter-apk/app-debug.apk >"$tmp/apk-files"
-    if [ "$backend" = ON ]; then
-      grep -q 'liblychee_ffmpeg.so' "$tmp/apk-files" || die "the Android app has no FFmpeg extension"
-    else
-      ! grep -q 'liblychee_ffmpeg.so' "$tmp/apk-files" || die "the Android base app carries FFmpeg"
-    fi
+  # The pod (Swift Package Manager off for this app), from the local server.
+  swift_package_manager false
+  check_apple CocoaPods
+  # The plugin's Package.swift with the copy of sdk/apple. SwiftPM
+  # downloads only over https, so the release is unzipped into the package
+  # instead, which the manifest takes.
+  unzip -q "$out/lychee.xcframework.zip" -d "$pkg/darwin/lychee_player/Frameworks"
+  flutter clean >"$tmp/clean-spm.log" 2>&1
+  swift_package_manager true
+  check_apple "Swift Package Manager"
+  for f in build/macos/Build/Products/Debug/lychee_check.app/Contents/MacOS build/ios/iphonesimulator/Runner.app; do
+    { nm "$f"/* 2>/dev/null || true; } | grep -q LycheeFrameDriver || die "$f does not use sdk/apple's LycheeFrameDriver"
   done
+  echo "== Android"
+  env 'ORG_GRADLE_PROJECT_kotlin.compiler.execution.strategy=in-process' \
+    flutter build apk --debug >"$tmp/android.log" 2>&1 ||
+    { tail -40 "$tmp/android.log"; die "Android build failed"; }
+  check_apk_abis build/app/outputs/flutter-apk/app-debug.apk
+  ! unzip -Z1 build/app/outputs/flutter-apk/app-debug.apk | grep -q 'liblychee_ffmpeg.so' ||
+    die "the Android app carries FFmpeg"
   echo "== Android split APKs"
   flutter build apk --debug --split-per-abi --target-platform=android-arm,android-arm64,android-x64 \
     >"$tmp/android-split.log" 2>&1 || { tail -40 "$tmp/android-split.log"; die "Android split build failed"; }
   for abi in armeabi-v7a arm64-v8a x86_64; do
     check_apk_abis "build/app/outputs/flutter-apk/app-$abi-debug.apk" "$abi"
   done
-  echo "== Android native SDK (base and optional FFmpeg, with R8)"
-  local sdk_repo="$tmp/android-maven" artifact suffix name
-  for artifact in lychee lychee-ffmpeg; do
-    mkdir -p "$sdk_repo/io/github/boyan01/lychee/$artifact/$v"
-    for suffix in aar pom; do
-      name="$artifact-$v.$suffix"
-      pinned="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][sys.argv[2]])' "$manifest" "$name")"
-      [ "$(sha256 "$out/$name")" = "$pinned" ] || die "$name does not match its pin"
-      cp "$out/$name" "$sdk_repo/io/github/boyan01/lychee/$artifact/$v/"
-    done
+  echo "== Android native SDK (with R8)"
+  local sdk_repo="$tmp/android-maven" consumer="$tmp/android-consumer" suffix name
+  mkdir -p "$sdk_repo/io/github/boyan01/lychee/lychee/$v"
+  for suffix in aar pom; do
+    name="lychee-$v.$suffix"
+    pinned="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["files"][sys.argv[2]])' "$manifest" "$name")"
+    [ "$(sha256 "$out/$name")" = "$pinned" ] || die "$name does not match its pin"
+    cp "$out/$name" "$sdk_repo/io/github/boyan01/lychee/lychee/$v/"
   done
-  (cd "$root" && LYCHEE_ANDROID_REPO="$sdk_repo" LYCHEE_ANDROID_BUILD_ONLY=1 \
-    tool/android_extension_check.sh) >"$tmp/android-sdk.log" 2>&1 ||
+  python3 -I - "$sdk_repo/io/github/boyan01/lychee/lychee/$v/lychee-$v.aar" <<'PY'
+import pathlib, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as aar:
+    for abi in ("armeabi-v7a", "arm64-v8a", "x86_64"):
+        libs = {pathlib.PurePosixPath(n).name for n in aar.namelist()
+                if n.startswith(f"jni/{abi}/") and n.endswith(".so")}
+        assert libs == {"liblychee.so", "liblychee_jni.so", "libc++_shared.so"}, (abi, libs)
+PY
+  mkdir -p "$consumer/example"
+  cp "$root/sdk/android/"{build.gradle.kts,settings.gradle.kts,gradle.properties} "$consumer/"
+  [ ! -f "$root/sdk/android/local.properties" ] || cp "$root/sdk/android/local.properties" "$consumer/"
+  cp "$root/sdk/android/example/build.gradle.kts" "$consumer/example/"
+  cp -R "$root/sdk/android/example/src" "$consumer/example/"
+  env 'ORG_GRADLE_PROJECT_kotlin.compiler.execution.strategy=in-process' \
+    "$root/sdk/android/gradlew" -p "$consumer" :example:assembleRelease \
+    "-Plychee.example.repo=$sdk_repo" "-Plychee.example.version=$v" \
+    >"$tmp/android-sdk.log" 2>&1 ||
     { tail -40 "$tmp/android-sdk.log"; die "Android native SDK build failed"; }
-  grep -q "GET /$tag/lychee-$v.aar" "$tmp/server.log" && grep -q "GET /$tag/lychee_noffmpeg.xcframework.zip" "$tmp/server.log" ||
+  grep -q "GET /$tag/lychee-$v.aar" "$tmp/server.log" && grep -q "GET /$tag/lychee.xcframework.zip" "$tmp/server.log" ||
     die "the builds did not download from the release"
   echo "ok: a fresh app builds with the package and the release of $tag ($tmp)"
 }
@@ -456,40 +409,6 @@ create_app() {
   flutter create --org tech.soit --platforms="$1" "$app" >"$tmp/create.log"
   cd "$app"
   flutter pub add "lychee_player:{path: $pkg}" >"$tmp/add.log"
-  if [ -d macos ] || [ -d ios ]; then
-    mkdir -p tool
-    cp "$pkg/example/tool/lychee_apple.sh" tool/
-    # Install the same app-owned SwiftPM embed integration as the example.
-    python3 -I - <<'EOF'
-from pathlib import Path
-for platform in ["ios", "macos"]:
-    root = Path(platform)
-    if not root.exists():
-        continue
-    config = root / "Flutter/LycheePlayer.xcconfig"
-    config.write_text("LYCHEE_PLAYER_FFMPEG = OFF\n")
-    for mode in ["Debug", "Release"]:
-        name = f"{mode}.xcconfig" if platform == "ios" else f"Flutter-{mode}.xcconfig"
-        p = root / "Flutter" / name
-        p.write_text(p.read_text() + '#include "LycheePlayer.xcconfig"\n')
-    p = root / "Runner.xcodeproj/project.pbxproj"
-    lines = p.read_text().splitlines()
-    needle = "embed_and_thin" if platform == "ios" else "macos_assemble.sh embed"
-    for index, line in enumerate(lines):
-        if "shellScript = " in line and needle in line:
-            assert line.endswith('";')
-            lines[index] = line[:-2] + r'\n/bin/bash \"$FLUTTER_APPLICATION_PATH/tool/lychee_apple.sh\"\n";'
-            # A declared app resource makes Xcode re-sign the outer bundle
-            # when the script replaces a nested framework incrementally.
-            start = next(i for i in range(index, -1, -1) if "isa = PBXShellScriptBuildPhase" in lines[i])
-            output = next(i for i in range(start, index) if "outputPaths = (" in lines[i])
-            lines.insert(output + 1, '\t\t\t\t"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/lychee_player_backend",')
-            break
-    else:
-        raise SystemExit(f"Flutter embed phase missing: {platform}")
-    p.write_text("\n".join(lines) + "\n")
-EOF
-  fi
   cat >lib/main.dart <<'EOF'
 import 'package:flutter/material.dart';
 import 'package:lychee_player/lychee_player.dart';
@@ -505,27 +424,16 @@ EOF
 }
 
 # The Windows app: the plugin compiles the core from the package's copy
-# and downloads the release's FFmpeg, both of which ship next to the app.
+# without FFmpeg.
 check_windows() {
-  local dir=build/windows/x64/runner/Debug lib
+  local dir=build/windows/x64/runner/Debug
   create_app windows
-  export LYCHEE_WITH_FFMPEG=ON
   echo "== Windows"
-  # LYCHEE_FFMPEG_ROOT would skip the download this checks.
-  env -u LYCHEE_FFMPEG_ROOT flutter build windows --debug >"$tmp/windows.log" 2>&1 ||
+  flutter build windows --debug >"$tmp/windows.log" 2>&1 ||
     { tail -40 "$tmp/windows.log"; die "Windows build failed"; }
   [ -f "$dir/lychee_player.dll" ] || die "the Windows app has no lychee_player.dll"
-  for lib in avformat avcodec swresample swscale avutil; do
-    compgen -G "$dir/$lib-*.dll" >/dev/null || die "the Windows app has no $lib DLL"
-  done
-  grep -q "GET /$tag/ffmpeg-windows-x86_64.zip" "$tmp/server.log" ||
-    die "the build did not download from the release"
-  flutter clean >"$tmp/windows-clean.log" 2>&1
-  export LYCHEE_WITH_FFMPEG=OFF
-  flutter build windows --debug >"$tmp/windows-base.log" 2>&1 ||
-    { tail -40 "$tmp/windows-base.log"; die "Windows base build failed"; }
-  ! compgen -G "$dir/avcodec-*.dll" >/dev/null || die "the Windows base app carries FFmpeg"
-  echo "ok: a fresh Windows app builds with the package and the release of $tag ($tmp)"
+  ! compgen -G "$dir/avcodec-*.dll" >/dev/null || die "the Windows app carries FFmpeg"
+  echo "ok: a fresh Windows app builds with the package ($tmp)"
 }
 
 # The Linux app: the plugin compiles the core, as on Windows, and
@@ -560,9 +468,8 @@ swift_package_manager() {
 }
 
 # check_apple LABEL: builds the app in the current directory for macOS and
-# the iOS simulator and checks that both carry the core.
+# the iOS simulator and checks that both carry the core without FFmpeg.
 check_apple() {
-  local expected="${2:-${LYCHEE_WITH_FFMPEG:-OFF}}"
   local log="$tmp/$(tr -cd 'a-zA-Z' <<<"$1")"
   echo "== macOS ($1)"
   LANG=en_US.UTF-8 flutter build macos --debug >"$log-macos.log" 2>&1 || { tail -40 "$log-macos.log"; die "macOS build failed"; }
@@ -574,13 +481,8 @@ check_apple() {
     die "the iOS app has no lychee.framework"
   local bundle
   for bundle in build/macos/Build/Products/Debug/lychee_check.app/Contents/Frameworks build/ios/iphonesimulator/Runner.app/Frameworks; do
-    if [ "$expected" = ON ]; then
-      [ -d "$bundle/libavcodec.framework" ] || die "$bundle has no FFmpeg"
-      otool -L "$bundle/lychee.framework/lychee" | grep -q libavcodec || die "$bundle still uses the base core"
-    else
-      [ ! -d "$bundle/libavcodec.framework" ] || die "$bundle unexpectedly carries FFmpeg"
-      ! otool -L "$bundle/lychee.framework/lychee" | grep -q libavcodec || die "$bundle uses the FFmpeg core"
-    fi
+    [ ! -d "$bundle/libavcodec.framework" ] || die "$bundle unexpectedly carries FFmpeg"
+    ! otool -L "$bundle/lychee.framework/lychee" | grep -q libavcodec || die "$bundle links FFmpeg"
   done
   codesign --verify --deep --strict build/macos/Build/Products/Debug/lychee_check.app || die "invalid macOS app signature"
 }
@@ -638,32 +540,22 @@ def package(id_, name, version, url, license_, sha256=None):
     return p
 
 # THIRD_PARTY_NOTICES: the core carries code ported from Chromium (BSD-3),
-# FFmpeg contains dav1d, and Windows DLLs contain zlib and mingw-w64 code.
+# and Linux FFmpeg contains dav1d.
 packages = [
     package("lychee", "lychee_player", version, f"git+{repo}@v{version}", "MIT AND BSD-3-Clause"),
     package("FFmpeg", "FFmpeg", ffmpeg_version, ffmpeg_url, "LGPL-2.1-or-later", ffmpeg_sha256),
     package("dav1d", "dav1d", dav1d_version, dav1d_url, "BSD-2-Clause", dav1d_sha256),
-    package("zlib", "zlib", "NOASSERTION", "NOASSERTION", "Zlib"),
-    package("mingw-w64", "mingw-w64 runtime", "NOASSERTION", "NOASSERTION", "ZPL-2.1"),
 ]
 
 def sources(name):
-    if name.startswith("lychee-ffmpeg-") and name.endswith(".aar"):
-        return ["lychee", "FFmpeg", "dav1d"]
-    if name.startswith("lychee-") and name.endswith(".aar"):
+    if name.startswith("lychee-") and name.endswith((".aar", "-sources.jar", "-javadoc.jar")):
         return ["lychee"]
     if name.startswith("lychee-") and name.endswith(".pom"):
         return []
-    if name.startswith("lychee-") and name.endswith(("-sources.jar", "-javadoc.jar")):
+    if name == "lychee.xcframework.zip":
         return ["lychee"]
-    if name.startswith(("lychee.", "lychee_noffmpeg.")):
-        return ["lychee"]
-    if name.startswith(("libavcodec.", "ffmpeg-linux-")):
+    if name.startswith("ffmpeg-linux-"):
         return ["FFmpeg", "dav1d"]
-    if name.startswith(("libav", "libsw")):
-        return ["FFmpeg"]
-    if name == "ffmpeg-windows-x86_64.zip":
-        return ["FFmpeg", "dav1d", "zlib", "mingw-w64"]
     return []  # the source archives, pinned in the packages above
 
 files, relationships = [], [{"spdxElementId": "SPDXRef-DOCUMENT",

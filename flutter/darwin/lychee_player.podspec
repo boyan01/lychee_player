@@ -1,47 +1,35 @@
 # One pod for iOS and macOS (sharedDarwinSource in pubspec.yaml).
 #
-# The core and FFmpeg come prebuilt, as the xcframeworks in Frameworks/:
-# lychee.xcframework (tool/build_apple.sh) and the LGPL-only FFmpeg ones
-# (tool/build_ffmpeg.sh, packaged by tool/package_ffmpeg_apple.sh).
-# The plugin uses only the C ABI in lychee/lychee.h; a pod cannot depend on
-# the Swift package in sdk/apple, so it keeps its own copy of its frame
-# driver (lychee_player/Package.swift uses the SDK's).
+# The core comes prebuilt as lychee.xcframework in Frameworks/
+# (tool/build_apple.sh). The plugin uses only the C ABI in lychee/lychee.h;
+# a pod cannot depend on the Swift package in sdk/apple, so it keeps its
+# own copy of its frame driver (lychee_player/Package.swift uses the SDK's).
 #
-# Frameworks built locally win, when all of them are there. Otherwise they
-# come from the release that ../prebuilt.json pins (tool/release.sh): the
-# xcframeworks it lists, downloaded once into
-# ~/.cache/lychee_player and checked against its SHA-256s;
+# A framework built locally wins when it is there. Otherwise it comes from
+# the release that ../prebuilt.json pins (tool/release.sh), downloaded once
+# into ~/.cache/lychee_player and checked against its SHA-256;
 # LYCHEE_PREBUILT_URL replaces the release URL with a mirror's.
 
 require 'digest'
 require 'fileutils'
 require 'json'
 
-backend = ENV.fetch('LYCHEE_WITH_FFMPEG', 'OFF').upcase
-raise 'LYCHEE_WITH_FFMPEG must be ON or OFF' unless %w[ON OFF].include?(backend)
-with_ffmpeg = backend == 'ON'
-artifacts = with_ffmpeg ? %w[lychee libavformat libavcodec libswresample libswscale libavutil] : %w[lychee_noffmpeg]
-frameworks = with_ffmpeg ? artifacts : %w[lychee]
 root = File.join(__dir__, 'Frameworks')
 local = !File.exist?(File.join(root, '.prebuilt')) &&
-        artifacts.all? { |name| Dir.exist?(File.join(root, "#{name}.xcframework")) }
+        Dir.exist?(File.join(root, 'lychee.xcframework'))
 
 if local
   framework_dir = root
-  unless with_ffmpeg
-    # CocoaPods takes -framework from the outer basename. The base artifact
-    # also contains lychee.framework; alias it without replacing the full core.
-    framework_dir = File.join(root, 'noffmpeg')
-    FileUtils.mkdir_p(framework_dir)
-    link = File.join(framework_dir, 'lychee.xcframework')
-    FileUtils.ln_sf('../lychee_noffmpeg.xcframework', link) unless File.exist?(link)
-  end
 else
   manifest = JSON.parse(File.read(File.join(__dir__, '..', 'prebuilt.json')))
   tag = manifest.fetch('tag')
-  zips = artifacts.map { |name| ["#{name}.xcframework.zip", manifest.fetch('files').fetch("#{name}.xcframework.zip")] }
-  identity = Digest::SHA256.hexdigest(zips.flatten.join("\n"))[0, 16]
-  # Apps share pub's package directory. Different versions/backends coexist;
+  files = manifest.fetch('files')
+  # v1.0.5 shipped the FFmpeg-free core as lychee_noffmpeg.xcframework.zip;
+  # newer releases ship only lychee.xcframework.zip.
+  zip_name = files.key?('lychee_noffmpeg.xcframework.zip') ? 'lychee_noffmpeg.xcframework.zip' : 'lychee.xcframework.zip'
+  sha = files.fetch(zip_name)
+  identity = Digest::SHA256.hexdigest("#{zip_name}\n#{sha}")[0, 16]
+  # Apps share pub's package directory. Different versions coexist;
   # selecting one must never delete frameworks another app is building with.
   framework_dir = File.join(root, 'prebuilt', "#{tag}-#{identity}")
   url = ENV['LYCHEE_PREBUILT_URL'].to_s.empty? ? manifest.fetch('url') : ENV['LYCHEE_PREBUILT_URL']
@@ -52,21 +40,21 @@ else
     lock.flock(File::LOCK_EX)
     unless File.exist?(File.join(framework_dir, '.complete'))
       FileUtils.mkdir_p(framework_dir)
-      zips.each do |name, sha|
-        zip = File.join(cache, "#{sha}-#{name}")
-        unless File.exist?(zip) && Digest::SHA256.file(zip).hexdigest == sha
-          from = "#{url}/#{tag}/#{name}"
-          Pod::UI.puts "lychee_player: downloading #{from}"
-          system('curl', '-fsSL', '--retry', '3', '-o', "#{zip}.part", from) or
-            raise "lychee_player: cannot download #{from}; LYCHEE_PREBUILT_URL can name a mirror"
-          raise "lychee_player: SHA-256 mismatch for #{name}" unless Digest::SHA256.file("#{zip}.part").hexdigest == sha
-          File.rename("#{zip}.part", zip)
-        end
-        system('unzip', '-oq', zip, '-d', framework_dir) or raise "lychee_player: cannot unzip #{name}"
+      zip = File.join(cache, "#{sha}-#{zip_name}")
+      unless File.exist?(zip) && Digest::SHA256.file(zip).hexdigest == sha
+        from = "#{url}/#{tag}/#{zip_name}"
+        Pod::UI.puts "lychee_player: downloading #{from}"
+        system('curl', '-fsSL', '--retry', '3', '-o', "#{zip}.part", from) or
+          raise "lychee_player: cannot download #{from}; LYCHEE_PREBUILT_URL can name a mirror"
+        raise "lychee_player: SHA-256 mismatch for #{zip_name}" unless Digest::SHA256.file("#{zip}.part").hexdigest == sha
+        File.rename("#{zip}.part", zip)
       end
-      unless with_ffmpeg
-        target = File.join(framework_dir, 'lychee.xcframework')
-        File.rename(File.join(framework_dir, 'lychee_noffmpeg.xcframework'), target) unless Dir.exist?(target)
+      system('unzip', '-oq', zip, '-d', framework_dir) or raise "lychee_player: cannot unzip #{zip_name}"
+      noffmpeg = File.join(framework_dir, 'lychee_noffmpeg.xcframework')
+      target = File.join(framework_dir, 'lychee.xcframework')
+      if Dir.exist?(noffmpeg)
+        FileUtils.rm_rf(target) if Dir.exist?(target)
+        File.rename(noffmpeg, target)
       end
       File.write(File.join(framework_dir, '.complete'), '')
     end
@@ -94,7 +82,7 @@ Pod::Spec.new do |s|
   s.frameworks = 'CoreVideo', 'QuartzCore'
   s.ios.frameworks = 'AVFAudio'
 
-  s.vendored_frameworks = frameworks.map { |name| "#{framework_path}/#{name}.xcframework" }
+  s.vendored_frameworks = ["#{framework_path}/lychee.xcframework"]
 
   # CocoaPods copies the xcframework slices too late for this pod's own
   # compile and link, so point at the slices directly.

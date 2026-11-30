@@ -12,17 +12,13 @@ namespace lychee {
 
 // AAC (raw with an AudioSpecificConfig, as MP4 stores it, or in ADTS, as
 // MPEG-TS does), MP3, FLAC, ALAC, Opus and AC-3 through Media Foundation's
-// decoders (FLAC, ALAC and Opus since Windows 10), for builds without
-// FFmpeg. Media Foundation's resampler converts to the sink's channels
-// and float when they differ, and the library's Resampler to its rate:
-// Media Foundation's starts every stream (each loop's pass) a frame late
-// and holds back its end.
+// decoders (FLAC, ALAC and Opus since Windows 10). Media Foundation's
+// resampler converts to the sink's channels and float when they differ, and
+// the library's Resampler to its rate: Media Foundation's starts every
+// stream (each loop's pass) a frame late and holds back its end.
 class MFAudioDecoder : public AudioDecoder {
  public:
-  // With FFmpeg, accept native demuxer configs (including ASF media
-  // types) while FFmpeg-demuxed streams retain their decoder order.
-  explicit MFAudioDecoder(bool native_only = false)
-      : native_only_(native_only) {}
+  MFAudioDecoder() = default;
   ~MFAudioDecoder() override = default;
 
   // Windows has a decoder for |codec|. It creates one: not per packet.
@@ -55,7 +51,6 @@ class MFAudioDecoder : public AudioDecoder {
   // Interleaved float frames at the sink's rate, out.
   void EmitFrames(std::vector<float> samples, const OutputCallback& output);
 
-  const bool native_only_;
   AudioConfig config_;
   AudioOutputFormat output_format_;
   Microsoft::WRL::ComPtr<IMFTransform> decoder_;

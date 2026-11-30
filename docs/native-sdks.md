@@ -10,16 +10,13 @@ without Flutter. Add it by URL; it takes the prebuilt core from the
 GitHub release:
 
 ```swift
-.package(url: "https://github.com/boyan01/lychee_player", from: "1.0.0-beta.3")
+.package(url: "https://github.com/boyan01/lychee_player", from: "1.0.0")
 ```
 
 In this repository, `sdk/apple` is the same package as a local one, built
-against the xcframeworks in `flutter/darwin/Frameworks`
-([development.md](development.md#apple-frameworks)). Its default trait, `FFmpeg`, links the core with FFmpeg;
-the `NoFFmpeg` trait takes `lychee_noffmpeg.xcframework`
-instead, e.g. `.package(path: "sdk/apple", traits: ["NoFFmpeg"])` (Xcode:
-the package reference's traits), and `swift test --traits NoFFmpeg` tests
-it.
+against the FFmpeg-free `lychee.xcframework` in `flutter/darwin/Frameworks`
+([development.md](development.md#apple-frameworks)), and `swift test` in
+`sdk/apple` tests it. It carries no FFmpeg or LGPL code.
 
 ```swift
 import LycheePlayer
@@ -42,26 +39,22 @@ calls back on the main queue when the next vsync shows a new frame, and
 
 ## Android
 
-`sdk/android` builds two complementary AARs (minSdk 26), both with
-`armeabi-v7a`, `arm64-v8a` and `x86_64`:
+`sdk/android` builds one FFmpeg-free AAR (`io.github.boyan01.lychee:lychee`,
+minSdk 26, pure MIT/BSD) with `armeabi-v7a`, `arm64-v8a` and `x86_64`:
 
-- `io.github.boyan01.lychee:lychee`: the FFmpeg-free core as `liblychee.so`,
-  Kotlin's `LycheePlayer`, `LycheeFrameDriver` and `LycheePlayerView`.
-  MP4, Matroska/WebM, MPEG-TS and HLS use the own demuxers, and Android's
-  MediaCodec supplies hardware and software audio/video decoders. The core
-  is also a Prefab module (`lychee`, header `lychee/lychee.h`) for C ABI callers.
-- `io.github.boyan01.lychee:lychee-ffmpeg`: the optional FFmpeg backend and its
-  LGPL shared libraries. It depends on the matching base AAR and contains
-  no second player core. Build FFmpeg first with
-  `tool/build_ffmpeg.sh android-arm64-v8a SRC`, `android-armeabi-v7a`
-  and `android-x86_64` for the other ABIs.
+- `liblychee.so` (the core) and Kotlin's `LycheePlayer`,
+  `LycheeFrameDriver`, `LycheePlayerView` and `LycheeThumbnailer`.
+  MP4, Matroska/WebM, MPEG-TS, HLS, DASH, FLV, AVI, MPEG-PS and
+  standalone audio use the internal demuxers, and Android's MediaCodec
+  supplies hardware and software audio/video decoders. The core is also
+  a Prefab module (`lychee`, header `lychee/lychee.h`) for C ABI callers.
 
-Both are on Maven Central. To try a local build instead, publish both
-into `sdk/android/build/repo` and add that directory as a Maven
+It is published on Maven Central. To try a local build instead, publish
+it into `sdk/android/build/repo` and add that directory as a Maven
 repository in the app's `settings.gradle.kts`:
 
 ```sh
-sdk/android/gradlew -p sdk/android :lychee:publish :ffmpeg:publish
+sdk/android/gradlew -p sdk/android :lychee:publish
 ```
 
 ```kotlin
@@ -74,46 +67,19 @@ dependencyResolutionManagement {
 }
 ```
 
-The base AAR builds without any FFmpeg installation. Native apps can use
-it alone. Add the optional dependency and explicitly load it to enable
-FFmpeg (the two coordinates must have the same version):
-
 ```kotlin
 dependencies {
     implementation("io.github.boyan01.lychee:lychee:$lycheeVersion")
-    implementation("io.github.boyan01.lychee:lychee-ffmpeg:$lycheeVersion") // Optional.
 }
-
-// Application.onCreate(), before any player (including C ABI/Flutter players).
-LycheeFFmpeg.load()
 ```
 
-Repeated loads are safe, including after players exist. A first load after
-creating a player throws `IllegalStateException`, as does a missing native
-extension or a mismatched build. The loader checks a private fingerprint
-of the core sources, SDK version and toolchain before exchanging internal
-objects. Use both AARs from the same SDK build. A successful load stays
-active for the process lifetime; it does not force software video decoding.
-With it, MediaCodec hardware video remains first, with FFmpeg decoders as
-fallback; audio and subtitles use FFmpeg, as in the previous bundled build.
-Without `load()`, even an app that includes the optional AAR keeps using
-the system backend.
-
-HTTPS uses HttpURLConnection and AES-128 HLS uses javax.crypto in the
-base. With the extension, HLS that needs FFmpeg's demuxer also uses the
-platform HTTP client; its AES-128 segments are decrypted in the backend
-with `av_aes`. FFmpeg handles cleartext HTTP refused by the app's network
-security config. That fallback probes redirects with HEAD (GET with a
-one-byte Range if HEAD is unsupported), follows at most five redirects,
-and opens an HTTPS destination through HttpURLConnection. A host whose URL
-did not redirect is not probed again until FFmpeg fails on one of its
-URLs; FFmpeg has no TLS on Android. The native CLI run from `adb shell`
-has no Java VM and cannot open HTTPS.
-
-Either way http(s) goes through Java's `HttpURLConnection`, so the app's
-network security config applies: an app that plays plain http needs
-`android:usesCleartextTraffic` (or a config that allows the hosts). With
-FFmpeg, cleartext the config refuses falls back to FFmpeg's own http.
+HTTPS and HTTP go through Java's `HttpURLConnection`, and AES-128 HLS
+through `javax.crypto`, so the app's network security config applies: an
+app that plays plain `http://` needs `android:usesCleartextTraffic` (or
+a network security config that allows those hosts). Apps need Java to
+load `liblychee` (`System.loadLibrary("lychee")`, which `LycheePlayer`
+does) so `JNI_OnLoad` keeps the Java VM for HTTP and AES. The native
+CLI run from `adb shell` has no Java VM and cannot open HTTP(S) URLs.
 
 ```kotlin
 val player = LycheePlayer()
@@ -140,37 +106,37 @@ The crates are not on crates.io yet; depend on them by git or path.
 (generated from `lychee.h` by `tool/rust_bindings.sh` and checked in, so
 no libclang is needed) and links `liblychee` as a shared library, and
 `lychee` is the safe API over it. `lychee-sys` builds the core with CMake
-(the tools from [development.md](development.md#building-the-core)); FFmpeg comes from pkg-config, or
-from an LGPL build with `LYCHEE_FFMPEG_ROOT=third_party/ffmpeg/PLATFORM`.
+(the tools from [development.md](development.md#building-the-core)).
+macOS, iOS, Android and Windows build without FFmpeg; on Linux, FFmpeg
+comes from `pkg-config`, or from an LGPL build with
+`LYCHEE_FFMPEG_ROOT=third_party/ffmpeg/linux-x86_64` (or `linux-arm64`).
 `LYCHEE_LIB_DIR` links a prebuilt `liblychee` instead. Dependents find the
 library's directory in `DEP_LYCHEE_LIB_DIR`, to ship it next to their
-binary. On macOS `liblychee` and the FFmpeg libraries have `@rpath`
-install names: copy `liblychee.dylib` and the five FFmpeg libraries
-(`libavcodec.63.dylib`, ...) next to the binary and link it with
+binary. On macOS `liblychee` has an `@rpath` install name: copy
+`liblychee.dylib` next to the binary and link it with
 `-C link-arg=-Wl,-rpath,@executable_path` (`@executable_path/../Frameworks`
-in an app bundle). On Windows build in a Visual Studio developer prompt
-with `LYCHEE_FFMPEG_ROOT` set (`tool/build_ffmpeg.sh windows-x86_64`, or
-the release's `ffmpeg-windows-x86_64.zip`); `LYCHEE_LIB_DIR` there needs
-`lychee.lib` beside `lychee.dll`. Windows finds DLLs next to the binary or
-on `PATH`: put FFmpeg's `bin/` (and a `LYCHEE_LIB_DIR` outside `target/`)
-there for `cargo test`, and ship `lychee.dll` and the FFmpeg DLLs next to
-the binary. On Linux `LYCHEE_LIB_DIR` takes the core's own CMake build
-(`-DBUILD_SHARED_LIBS=ON`, `build/core/liblychee.so`), which finds FFmpeg
-through its runpath; the loader finds `liblychee.so` itself only inside
-`target/`, so set `LD_LIBRARY_PATH` to a `LYCHEE_LIB_DIR` elsewhere for
-`cargo test`. The test reads the media from `MEDIA_DIR` if set.
+in an app bundle). On Windows build in a Visual Studio x64 developer
+prompt (no FFmpeg is used); `LYCHEE_LIB_DIR` there needs `lychee.lib`
+beside `lychee.dll`. Windows finds DLLs next to the binary or on `PATH`:
+put a `LYCHEE_LIB_DIR` outside `target/` on `PATH` for `cargo test`, and
+ship `lychee.dll` next to the binary. On Linux `LYCHEE_LIB_DIR` takes the
+core's own CMake build (`-DBUILD_SHARED_LIBS=ON`, `build/core/liblychee.so`),
+which finds FFmpeg through its runpath; the loader finds `liblychee.so`
+itself only inside `target/`, so set `LD_LIBRARY_PATH` to a
+`LYCHEE_LIB_DIR` elsewhere for `cargo test` (and ship `liblychee.so` plus
+FFmpeg's `lib*.so.*` when distributing). The test reads the media from
+`MEDIA_DIR` if set.
 
-For iOS, point `LYCHEE_LIB_DIR` at a slice of `lychee.xcframework` (or
-`lychee_noffmpeg.xcframework`, which needs no FFmpeg), from
+For iOS, point `LYCHEE_LIB_DIR` at a slice of `lychee.xcframework` from
 `tool/build_apple.sh` or a release, and build for `aarch64-apple-ios` or
 `aarch64-apple-ios-sim`; `lychee-sys` links the slice's `lychee.framework`.
-An app embeds the frameworks (lychee and, with FFmpeg, its five) under
-`Frameworks/`. The tests run on a booted simulator without an app:
+An app embeds `lychee.framework` under `Frameworks/`. The tests run on a
+booted simulator without an app:
 
 ```sh
 F=$PWD/flutter/darwin/Frameworks S=ios-arm64_x86_64-simulator
-LYCHEE_LIB_DIR=$F/lychee_noffmpeg.xcframework/$S \
-  RUSTFLAGS="-C link-arg=-Wl,-rpath,$F/lychee_noffmpeg.xcframework/$S" \
+LYCHEE_LIB_DIR=$F/lychee.xcframework/$S \
+  RUSTFLAGS="-C link-arg=-Wl,-rpath,$F/lychee.xcframework/$S" \
   cargo build --manifest-path rust/Cargo.toml --target aarch64-apple-ios-sim --tests
 xcrun simctl spawn booted rust/target/aarch64-apple-ios-sim/debug/deps/play-HASH
 ```
@@ -178,8 +144,8 @@ xcrun simctl spawn booted rust/target/aarch64-apple-ios-sim/debug/deps/play-HASH
 For Android, link the AAR's libraries (`jni/ABI` in
 `sdk/android/build/repo/.../lychee-VERSION.aar`) with the NDK's clang as
 the linker; an app loads `liblychee.so` with them (`System.loadLibrary`,
-which also gives the core the Java VM its http client needs; a program
-run from `adb shell` reads http through FFmpeg):
+which also gives the core the Java VM its HTTP client needs; a standalone
+program run from `adb shell` has no Java VM and plays local files only):
 
 ```sh
 rustup target add x86_64-linux-android

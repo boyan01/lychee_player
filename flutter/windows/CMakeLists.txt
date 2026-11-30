@@ -11,32 +11,6 @@ cmake_policy(VERSION 3.14...3.25)
 # not be changed.
 set(PLUGIN_NAME "lychee_player_plugin")
 
-# LYCHEE_WITH_FFMPEG=OFF (cache or environment variable) builds the core
-# without FFmpeg: Media Foundation and the core's own demuxers, no FFmpeg
-# DLLs in the app (docs/development.md, "Building the core").
-# The environment overrides an explicit CMake setting. New builds default OFF.
-if(DEFINED ENV{LYCHEE_WITH_FFMPEG})
-  string(TOUPPER "$ENV{LYCHEE_WITH_FFMPEG}" LYCHEE_WITH_FFMPEG)
-  if(NOT LYCHEE_WITH_FFMPEG MATCHES "^(ON|OFF)$")
-    message(FATAL_ERROR "LYCHEE_WITH_FFMPEG must be ON or OFF")
-  endif()
-elseif(NOT DEFINED LYCHEE_WITH_FFMPEG)
-  set(LYCHEE_WITH_FFMPEG OFF)
-endif()
-
-# The pinned LGPL FFmpeg, unless one is given: the LYCHEE_FFMPEG_ROOT cache
-# or environment variable, e.g. tool/build_ffmpeg.sh windows-x86_64's
-# output.
-include("${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg.cmake")
-set(LYCHEE_FFMPEG_ROOT "" CACHE PATH
-  "Prebuilt LGPL-only FFmpeg (include/, lib/, bin/); downloaded when empty")
-if(NOT LYCHEE_FFMPEG_ROOT AND DEFINED ENV{LYCHEE_FFMPEG_ROOT})
-  file(TO_CMAKE_PATH "$ENV{LYCHEE_FFMPEG_ROOT}" LYCHEE_FFMPEG_ROOT)
-endif()
-if(LYCHEE_WITH_FFMPEG AND NOT LYCHEE_FFMPEG_ROOT)
-  lychee_fetch_ffmpeg("${CMAKE_BINARY_DIR}/ffmpeg" LYCHEE_FFMPEG_ROOT)
-endif()
-
 # The core as lychee_player.dll: Dart binds its C ABI through FFI, and the
 # texture bridge below links it. Its source is the repository's core/ in a
 # checkout, else the package's core/, the copy that tool/release.sh puts
@@ -106,16 +80,8 @@ target_link_libraries(${PLUGIN_NAME}
   PUBLIC lychee
   PRIVATE flutter flutter_wrapper_plugin d3d11 dxgi)
 
-# Shipped next to the app: the core and the FFmpeg libraries it links.
-set(ffmpeg_dlls "")
-if(LYCHEE_WITH_FFMPEG)
-  foreach(lib ${LYCHEE_FFMPEG_LIBRARIES})
-    file(GLOB dll "${LYCHEE_FFMPEG_ROOT}/bin/${lib}-*.dll")
-    list(APPEND ffmpeg_dlls ${dll})
-  endforeach()
-endif()
+# Shipped next to the app: the core DLL.
 set(lychee_player_bundled_libraries
   $<TARGET_FILE:lychee>
-  ${ffmpeg_dlls}
   PARENT_SCOPE
 )

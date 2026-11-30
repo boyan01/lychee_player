@@ -1,7 +1,7 @@
 import org.jetbrains.dokka.gradle.tasks.DokkaGeneratePublicationTask
 
 // The AAR io.github.boyan01.lychee:lychee: the core as liblychee.so (also a prefab
-// module, for native callers of the C ABI), without FFmpeg, and the Kotlin
+// module, for native callers of the C ABI), and the Kotlin
 // LycheePlayer, LycheeFrameDriver and LycheePlayerView over it.
 //
 //   ./gradlew :lychee:publish   # into build/repo, where the Flutter plugin
@@ -18,7 +18,6 @@ val repoRoot = rootDir.resolve("../..")
 val lycheeVersion = Regex("""(?m)^version: (\S+)""")
     .find(repoRoot.resolve("flutter/pubspec.yaml").readText())!!.groupValues[1]
 
-// The base AAR never links FFmpeg; the optional :ffmpeg module supplies it.
 val supportedAbis = listOf("armeabi-v7a", "arm64-v8a", "x86_64")
 
 android {
@@ -34,9 +33,6 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_shared"
-                arguments += "-DLYCHEE_SDK_VERSION=$lycheeVersion"
-                // Always explicit: CMake's cache would keep the last value.
-                arguments += "-DLYCHEE_WITH_FFMPEG=OFF"
             }
         }
         consumerProguardFiles("consumer-rules.pro")
@@ -69,9 +65,8 @@ android {
     }
 }
 
-// The SDK notices distinguish the base and optional artifacts. Keep them
-// as a Java resource, so that they end up in every APK as
-// META-INF/lychee/THIRD_PARTY_NOTICES.
+// Keep the SDK notices as a Java resource, so that they end up in every
+// APK as META-INF/lychee/THIRD_PARTY_NOTICES.
 abstract class CopyNotices : DefaultTask() {
     @get:InputFile
     abstract val notices: RegularFileProperty

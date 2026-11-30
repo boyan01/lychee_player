@@ -1,6 +1,6 @@
 # Called by publish.yml after GitHub/pub.dev publication. Manual dispatch
 # also supports staging or retrying Central independently. Both paths consume
-# the exact checked release assets; neither rebuilds either AAR.
+# the exact checked release assets; neither rebuilds the AAR.
 name: Maven Central
 
 on:
@@ -49,16 +49,14 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
           grep -Fqx "version: ${RELEASE_TAG#v}" flutter/pubspec.yaml
           echo "VERSION=${RELEASE_TAG#v}" >>"$GITHUB_ENV"
-      - name: Download checked Android publications
+      - name: Download checked Android publication
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir dist
-          for artifact in lychee lychee-ffmpeg; do
-            for suffix in .aar .pom -sources.jar -javadoc.jar; do
-              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-                --pattern "$artifact-$VERSION$suffix" --dir dist
-            done
+          for suffix in .aar .pom -sources.jar -javadoc.jar; do
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern "lychee-$VERSION$suffix" --dir dist
           done
           python3 -I - <<'PY'
           import hashlib, json, pathlib
@@ -68,7 +66,7 @@ jobs:
           PY
       - name: Install signing tool
         run: sudo apt-get update && sudo apt-get install -y gnupg
-      - name: Sign and validate one bundle containing both artifacts
+      - name: Sign and validate the Maven Central bundle
         env:
           MAVEN_SIGNING_KEY: ${{ secrets.MAVEN_SIGNING_KEY }}
           MAVEN_SIGNING_PASSWORD: ${{ secrets.MAVEN_SIGNING_PASSWORD }}

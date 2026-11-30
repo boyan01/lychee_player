@@ -5,12 +5,11 @@
 # plays 10 s as fast as the pipeline decodes and converts it.
 #
 #   tool/bench.sh                  # Release build in build-release/
-#   NO_FFMPEG=1 tool/bench.sh      # without FFmpeg, in build-release-noffmpeg/
 #   ONLY='1080p-*' tool/bench.sh   # only cases matching a glob
-#   FFMPEG_ROOT=third_party/ffmpeg/macos-arm64 tool/bench.sh
-#                                  # the shipped FFmpeg (tool/build_ffmpeg.sh)
-#                                  # instead of the system's, in
-#                                  # build-release-lgpl/
+#   FFMPEG_ROOT=third_party/ffmpeg/linux-x86_64 tool/bench.sh
+#                                  # on Linux, the shipped FFmpeg
+#                                  # (tool/build_ffmpeg.sh) instead of the
+#                                  # system's, in build-release-lgpl/
 #   BENCH_TSV=FILE tool/bench.sh   # append to FILE instead (CI keeps one
 #                                  # table per machine there)
 #
@@ -30,10 +29,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 media="${MEDIA_DIR:-/tmp/lychee-bench}"
 build="$root/build-release"
 flags=()
-if [ "${NO_FFMPEG:-0}" = 1 ]; then
-  build="$build-noffmpeg"
-  flags+=(-DLYCHEE_WITH_FFMPEG=OFF)
-elif [ -n "${FFMPEG_ROOT:-}" ]; then
+if [ "$(uname -s)" = Linux ] && [ -n "${FFMPEG_ROOT:-}" ]; then
   build="$build-lgpl"
   flags+=(-DLYCHEE_FFMPEG_ROOT="$(cd "$FFMPEG_ROOT" && pwd)")
 fi

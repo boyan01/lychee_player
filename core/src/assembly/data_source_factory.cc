@@ -12,7 +12,7 @@
 #include "backends/android/http_data_source.h"
 #elif defined(_WIN32)
 #include "backends/windows/http_data_source.h"
-#elif defined(LYCHEE_WITH_FFMPEG)
+#elif defined(__linux__) && defined(LYCHEE_WITH_FFMPEG)
 #include "backends/ffmpeg/ffmpeg_data_source.h"
 #endif
 
@@ -46,7 +46,8 @@ DataSourceOpener CreateSharedOpener(const std::string& headers) {
 
 #if !defined(__ANDROID__)
 bool HttpDataSourceAvailable() {
-#if defined(__APPLE__) || defined(_WIN32) || defined(LYCHEE_WITH_FFMPEG)
+#if defined(__APPLE__) || defined(_WIN32) || \
+    (defined(__linux__) && defined(LYCHEE_WITH_FFMPEG))
   return true;
 #else
   return false;
@@ -68,7 +69,7 @@ std::unique_ptr<DataSource> OpenDataSource(const std::string& url,
       return WinHttpDataSource::Open(url, error, headers);
 #elif defined(__ANDROID__)
       return OpenHttpDataSource(url, error, headers);
-#elif defined(LYCHEE_WITH_FFMPEG)
+#elif defined(__linux__) && defined(LYCHEE_WITH_FFMPEG)
       return OpenFFmpegHttpDataSource(url, error, headers);
 #else
       (void)headers;

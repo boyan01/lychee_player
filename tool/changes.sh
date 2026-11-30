@@ -13,7 +13,7 @@
 # Areas:
 #   core       the library and its CLI: unit tests, tool/regression.sh
 #   threads    the pipeline, the C API, sinks: also TSAN=1
-#   parsers    the FFmpeg-free demuxers: also NO_FFMPEG=1 and tool/fuzz.sh
+#   parsers    the standalone demuxers: also tool/fuzz.sh
 #   apple android windows linux
 #              a platform's backends, SDK or plugin side: that platform's
 #              native harness (and its CI job where there is one)
@@ -97,10 +97,10 @@ while IFS= read -r f; do
     core/src/backends/windows/* | core/src/backends/media_foundation/*) mark core windows ;;
     core/src/backends/linux/*) mark core linux ;;
     # The factory picks backends per platform.
-    core/src/backends/ffmpeg/*) mark core apple windows linux ;;
+    core/src/backends/ffmpeg/*) mark core linux ;;
     core/src/assembly/*) mark core parsers apple android windows linux ;;
     tool/abi_check.py) mark abi ;;
-    tool/android_check.sh | tool/android_extension_check.sh | \
+    tool/android_check.sh | \
       tool/android_compositor_check.py | tool/android_compositor_check_test.py | \
       tool/android_surface_check.py) mark android ;;
     tool/maven_central.py | tool/maven_central_test.py) mark packaging ;;
@@ -118,11 +118,11 @@ while IFS= read -r f; do
     sdk/apple/*) mark apple ;;
     sdk/android/*) mark android ;;
     tool/release.sh | flutter/prebuilt.json | flutter/darwin/*.podspec | \
-      flutter/android/build.gradle* | flutter/windows/ffmpeg.cmake | flutter/pubspec.yaml)
+      flutter/android/build.gradle* | flutter/pubspec.yaml)
       mark packaging ;;
-    tool/build_apple.sh | tool/apple_framework.sh | tool/package_ffmpeg_apple.sh) mark apple ;;
-    tool/build_ffmpeg.sh) mark apple android windows linux ;;
-    tool/patches/*.patch) mark apple android windows linux packaging ;;
+    tool/build_apple.sh | tool/apple_framework.sh) mark apple ;;
+    tool/build_ffmpeg.sh) mark linux ;;
+    tool/patches/*.patch) mark linux packaging ;;
     tool/rust_bindings.sh) mark rust ;;
     flutter/darwin/*) mark flutter apple ;;
     flutter/android/*) mark flutter android ;;

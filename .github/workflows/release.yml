@@ -1,10 +1,10 @@
-# Releases VERSION: builds the prebuilt core (Apple xcframeworks, the
-# Android AAR) and the Windows and Linux plugins' FFmpeg, pins their SHA-256s in
+# Releases VERSION: builds the prebuilt core (Apple xcframework, the
+# Android AAR) and the Linux plugin's FFmpeg, pins their SHA-256s in
 # flutter/prebuilt.json and Package.swift, attests
 # the assets' build provenance and an SPDX SBOM of them (also an asset),
 # drafts the GitHub release with the assets, and pushes the
 # "Release VERSION" commit and the tag vVERSION. The tag starts publish.yml,
-# which publishes the release, the pub.dev package and both Android AARs
+# which publishes the release, the pub.dev package and the Android AAR
 # on Maven Central.
 #
 #   gh workflow run release.yml -f version=1.0.0
@@ -34,18 +34,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install tools
-        run: brew install meson nasm ninja pkg-config
+        run: brew install ninja
       - run: tool/release.sh version "$VERSION"
-      - name: FFmpeg cache key
-        id: ffmpeg
-        run: |
-          inputs="$(cat tool/build_ffmpeg.sh tool/apple_framework.sh tool/patches/*.patch; grep -E '^(ffmpeg|dav1d)_' tool/release.sh; xcodebuild -version)"
-          echo "key=ffmpeg-apple-$(echo "$inputs" | shasum -a 256 | cut -c1-16)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: third_party/ffmpeg
-          key: ${{ steps.ffmpeg.outputs.key }}
-      - run: tool/release.sh build apple build-sources
+      - run: tool/release.sh build apple
       - run: tool/release.sh pack apple dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -61,50 +52,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Install tools
-        run: sudo apt-get install -y meson ninja-build pkg-config
       - run: tool/release.sh version "$VERSION"
-      - name: FFmpeg cache key
-        id: ffmpeg
-        run: |
-          inputs="$(cat tool/build_ffmpeg.sh tool/patches/*.patch; grep -E '^(ffmpeg|dav1d)_' tool/release.sh; echo "$ANDROID_NDK_HOME")"
-          echo "key=ffmpeg-android-$(echo "$inputs" | shasum -a 256 | cut -c1-16)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: third_party/ffmpeg
-          key: ${{ steps.ffmpeg.outputs.key }}
-      - run: tool/release.sh build android build-sources
+      - run: tool/release.sh build android
       - run: tool/release.sh pack android dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
-          path: dist
-          if-no-files-found: error
-
-  # The Windows plugin's FFmpeg, cross-compiled with mingw-w64; the plugin
-  # compiles the core itself. build_ffmpeg.sh warns when the mingw-w64
-  # headers lack AV1's DXVA structures (Ubuntu 22.04's do): dav1d is the fallback.
-  windows:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install tools
-        run: sudo apt-get install -y mingw-w64 libz-mingw-w64-dev nasm meson ninja-build pkg-config zip
-      - run: tool/release.sh version "$VERSION"
-      - name: FFmpeg cache key
-        id: ffmpeg
-        run: |
-          inputs="$(cat tool/build_ffmpeg.sh tool/patches/*.patch; grep -E '^(ffmpeg|dav1d)_' tool/release.sh; x86_64-w64-mingw32-gcc --version | head -1; dpkg -s mingw-w64-x86-64-dev | grep ^Version)"
-          echo "key=ffmpeg-windows-$(echo "$inputs" | shasum -a 256 | cut -c1-16)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: third_party/ffmpeg
-          key: ${{ steps.ffmpeg.outputs.key }}
-      - run: tool/release.sh build windows build-sources
-      - run: tool/release.sh pack windows dist
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows
           path: dist
           if-no-files-found: error
 
@@ -143,7 +96,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [apple, android, windows, linux]
+    needs: [apple, android, linux]
     runs-on: macos-26
     permissions:
       contents: write

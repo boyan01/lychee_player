@@ -36,7 +36,6 @@ class HttpDataSource : public DataSource {
   int64_t size() const override;
   bool seekable() const override;
   std::string url() const override;
-  bool cleartext_refused() const override;
   void Interrupt() override;
   void ClearInterrupt() override;
   bool interrupted() const override;

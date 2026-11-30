@@ -10,15 +10,17 @@ A release is one run of `.github/workflows/release.yml`, after a
 gh workflow run release.yml -f version=1.0.0
 ```
 
-It builds the Apple xcframeworks, both Android AARs and the Windows and
-Linux FFmpeg (on Ubuntu; Windows cross-compiled), pins them in
+It builds the Apple xcframework (`lychee.xcframework.zip`), the Android
+AAR (`io.github.boyan01.lychee:lychee`) and the Linux FFmpeg archives
+(`ffmpeg-linux-x86_64.tar.xz` and `ffmpeg-linux-arm64.tar.xz`, each
+built natively on Ubuntu 22.04), pins them in
 `flutter/prebuilt.json` and `Package.swift` (which lets SwiftPM take
 `sdk/apple` by URL), attests
 the assets' build provenance and an SPDX SBOM of them, drafts the GitHub
 release with the assets, the SBOM and the sources of FFmpeg and dav1d,
 and pushes the commit `Release VERSION` and the tag
 `vVERSION`. The tag starts `publish.yml`, which publishes the release and
-the package on pub.dev, then both Android AARs on Maven Central.
+the package on pub.dev, then the Android AAR on Maven Central.
 It runs no regression and builds no fresh app: CI has
 checked the commit, and `tool/release.sh check` is for changes to
 packaging (AGENTS.md). The FFmpeg and dav1d source tarballs come from
@@ -28,10 +30,9 @@ locally too:
 
 ```sh
 tool/release.sh version 1.0.0
-tool/release.sh build apple /tmp/sources && tool/release.sh pack apple /tmp/dist
-tool/release.sh build android /tmp/sources && tool/release.sh pack android /tmp/dist
-tool/release.sh build windows /tmp/sources && tool/release.sh pack windows /tmp/dist  # on Linux
-tool/release.sh build linux /tmp/sources && tool/release.sh pack linux /tmp/dist  # on Ubuntu 22.04
+tool/release.sh build apple && tool/release.sh pack apple /tmp/dist
+tool/release.sh build android && tool/release.sh pack android /tmp/dist
+tool/release.sh build linux /tmp/sources && tool/release.sh pack linux /tmp/dist  # on Ubuntu 22.04 (x86_64 / arm64)
 tool/release.sh sources /tmp/dist && tool/release.sh pin /tmp/dist
 tool/release.sh check /tmp/dist   # then git checkout the pins; in Git Bash on Windows it builds a Windows app, on Linux a Linux app
 tool/release.sh sbom /tmp/dist    # lychee_player-VERSION.spdx.json
@@ -47,19 +48,19 @@ the secret `RELEASE_DEPLOY_KEY` (the workflow's own token cannot start
 on the package's pub.dev Admin page (repository `boyan01/lychee_player`,
 tag pattern `v{{version}}`, environment `pub.dev`).
 
-The Android publications are automatically sent to Maven Central after
-GitHub and pub.dev publication succeeds. Both use the
+The Android publication is automatically sent to Maven Central after
+GitHub and pub.dev publication succeeds. It uses the
 `io.github.boyan01.lychee` group under the GitHub-verified
 `io.github.boyan01` namespace. No custom domain or DNS verification is
 needed. Maven coordinates do not change Kotlin package names: imports
 remain `tech.soit.lychee.*`.
 
-The Gradle `publish` tasks write only to the local repository. Each
+The Gradle `publish` task writes only to the local repository. The
 publication includes its AAR, POM, Kotlin/native sources and generated
 Dokka API documentation. `tool/release.sh pack android` includes all
-eight files, and `pin` records their SHA-256 hashes. `Publish` calls the
+four files, and `pin` records their SHA-256 hashes. `Publish` calls the
 reusable `Maven Central` workflow, which downloads those release assets, checks
-their hashes, signs them and submits both AARs in one deployment.
+their hashes, signs them and submits the AAR in one deployment.
 Normal releases need no second dispatch.
 Create a new release containing these publications first; older tags
 whose assets use the previous coordinates or omit sources/documentation
@@ -91,8 +92,8 @@ python3 -I tool/maven_central.py check /tmp/central-bundle.zip --version VERSION
 
 Verification can use `MAVEN_PUBLIC_KEY` instead of the private key.
 `--unsigned` on `bundle` and `check` is for local packaging tests only;
-unsigned bundles cannot be uploaded. The helper checks both artifacts,
-matching versions, all three Android ABIs, POM metadata, sources,
+unsigned bundles cannot be uploaded. The helper checks the artifact,
+version, all three Android ABIs, POM metadata, sources,
 documentation, checksums and signatures.
 
 Manual dispatch of `Maven Central` remains available to stage a deployment

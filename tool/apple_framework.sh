@@ -1,5 +1,4 @@
-# Sourced by tool/build_ffmpeg.sh, tool/package_ffmpeg_apple.sh and
-# tool/build_apple.sh.
+# Sourced by tool/build_apple.sh and tool/build_ffmpeg.sh.
 
 # Minimum OS versions, also in flutter/darwin/lychee_player.podspec. The
 # Xcode 27 SDK's libc++ supports macOS 11 and iOS 15 and later;

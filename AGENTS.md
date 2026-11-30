@@ -49,20 +49,21 @@ These are decisions, not accidents. Keep them unless the user changes them.
   structs that start with `struct_size` so they can grow, callbacks with
   plain integer arguments (so Dart `NativeCallable.listener` can bind them).
   The core never depends on Flutter or any UI toolkit.
-- **FFmpeg is an optional backend.** FFmpeg types and headers appear only
+- **FFmpeg is Linux-only.** macOS, iOS, Android, and Windows are pure
+  MIT/BSD and build unconditionally without FFmpeg, using platform decoders
+  and internal demuxers/subtitles/HTTP stacks. Only Linux builds and links
+  LGPL FFmpeg (`core/CMakeLists.txt`). FFmpeg types and headers appear only
   under `core/src/backends/ffmpeg/`. `media/` and `pipeline/` use the
   library's own types (`EncodedPacket`, `VideoConfig`, `VideoFrame`, ...).
-  Backends are chosen in `assembly/factory.cc`. Android's base AAR is
-  FFmpeg-free; its optional `lychee-ffmpeg` AAR registers the FFmpeg
-  backend through `LycheeFFmpeg.load()` before any player is created.
-  The private extension interface requires matching SDK sources and NDK;
-  only the C ABI is public and stable across builds.
+  Backends are chosen in `assembly/factory.cc`.
 - **Frames leave as native handles** (`CVPixelBufferRef` today; D3D11
   textures, dmabuf, AHardwareBuffer later). The library never renders. The
   caller pulls frames per vsync with `has_new_frame` / `acquire_frame`, in
   the `lychee_now_us()` timebase; the library picks the frame for that time.
-- **License hygiene.** The project is MIT. FFmpeg must stay an LGPL-only
-  build (no `--enable-gpl`, no `--enable-nonfree`), linked dynamically.
+- **License hygiene.** The project is MIT; macOS, iOS, Android, and Windows
+  builds carry no FFmpeg or LGPL code. On Linux, FFmpeg must stay an
+  LGPL-only build (no `--enable-gpl`, no `--enable-nonfree`), linked
+  dynamically.
   Write code from your own understanding of ffplay or mpv rather than copying
   it: both are (L)GPL. Code ported from Chromium is BSD-3 and keeps its
   copyright header. Code from flutter-airplay
@@ -107,10 +108,9 @@ The pipeline is multithreaded; most bugs here are lifetime and ordering bugs.
   (`PacketHistory`, shared with the queues), and the resync pushes them
   into the flushed queues under the new generation before the read goes
   on. So such input reads every stream that keeps a history, selected or
-  not; HLS reads other video streams (variants) only once selected (with
-  FFmpeg and without; the FFmpeg-free `HlsDemuxer` then starts the
-  variant a little before the read position and drops what the others
-  already delivered on the audio they share).
+  not; HLS reads other video streams (variants) only once selected
+  (`HlsDemuxer` starts the variant a little before the read position and
+  drops what the others already delivered on the audio they share).
 - An audio device that pulls nothing for `AudioRenderer::kDeviceTimeout`
   (never started, or stalled) is stood in for by the control thread
   (`PullForStalledDevice`), which renders and drops audio just ahead of the clock, so
@@ -255,8 +255,7 @@ The layers, lowest first:
      windowed). For what needs no window, `lychee_cli` cross-builds
      with the NDK (`cmake -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/
      android.toolchain.cmake -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=26
-     -DANDROID_STL=c++_shared -DBUILD_SHARED_LIBS=ON
-     -DLYCHEE_FFMPEG_ROOT=third_party/ffmpeg/android-x86_64`) and runs
+     -DANDROID_STL=c++_shared -DBUILD_SHARED_LIBS=ON`) and runs
      from `adb shell` in `/data/local/tmp` beside its libraries
      (`LD_LIBRARY_PATH=.`); `--android-surface` decodes video through
      MediaCodec.
@@ -318,8 +317,9 @@ decides how much of it a change needs):
   flat.
 - **threads** (`pipeline/`, the C API, teardown): also `TSAN=1
   tool/regression.sh` (it fails on any ThreadSanitizer report).
-- **parsers** (the FFmpeg-free demuxers): also `NO_FFMPEG=1
-  tool/regression.sh` and `tool/fuzz.sh` (a minute of libFuzzer per
+- **parsers** (the internal demuxers): `tool/regression.sh` (on macOS,
+  which exercises all internal demuxers without FFmpeg) and
+  `tool/fuzz.sh` (a minute of libFuzzer per
   parser under ASan and UBSan; Homebrew's LLVM; `FUZZ_TARGET=matroska`
   for one). Add each input it crashes on, minimized, to
   `core/fuzz/regressions/TARGET` with the fix.
@@ -333,22 +333,17 @@ decides how much of it a change needs):
   conversion, rotation) also `lychee_glfw`. The plugin's Swift package
   build uses `LycheeFrameDriver`; its pod keeps a port of it
   (`LycheePortedFrameDriver` in `LycheePlayerPlugin.m`): fix both until
-  CocoaPods support is dropped (roadmap, Distribution 3). For the core
-  without FFmpeg: `NO_FFMPEG=1 tool/build_apple.sh` and `swift test --traits
-  NoFFmpeg`. When the shipped FFmpeg build changes:
-  `FFMPEG_ROOT=third_party/ffmpeg/macos-arm64 tool/regression.sh`.
+  CocoaPods support is dropped (roadmap, Distribution 3).
 - **android**: `sdk/android/gradlew -p sdk/android :lychee:publish
-  :ffmpeg:publish :example:assembleDebug` (zero warnings), install the example on an
+  :example:assembleDebug` (zero warnings), install the example on an
   emulator or a phone and check snapshots of `h264_aac.mp4` and
   `rotated.mp4` with `tool/frame_check.py`, each with hardware decoding
   and without (the `url`, `hw` and `snapshot` intent extras; `docs/development.md`,
   "Checking frames by pixels", and its `--matrix bt601` for hardware
   frames on the emulator); `tool/android_check.sh` does that for both
   files and also runs the core's unit tests on the device, and the
-  av-sync clips through the FFmpeg-free CLI (MediaCodec's audio timing).
-  `tool/android_extension_check.sh` additionally consumes both published
-  AARs with R8, checks both frame paths and the loader's failure cases;
-  CI's `android` job runs it. The Flutter plugin takes its frame driver from
+  av-sync clips through `lychee_cli` (MediaCodec's audio timing); CI's
+  `android` job runs it. The Flutter plugin takes its frame driver from
   the SDK, so a change to `LycheeFrameDriver` also runs the Flutter
   example on Android.
 - **windows**, **linux**: `tool/regression.sh` on that platform (Linux:
@@ -504,10 +499,10 @@ Tested: ONLY='hls-*' tool/regression.sh
   from the release `flutter/prebuilt.json` pins, also inside this
   repository: an example built from a fresh checkout runs the released
   core, not the checkout's. Local builds win only when complete:
-  all six xcframeworks (lychee, FFmpeg's five) in
-  `flutter/darwin/Frameworks` without a `.prebuilt` stamp (the pod's mark
-  of a download), and `sdk/android/build/repo`. A release brings the
-  xcframeworks its pins list.
+  `lychee.xcframework` in `flutter/darwin/Frameworks` without a
+  `.prebuilt` stamp (the pod's mark of a download), and
+  `sdk/android/build/repo` with the matching version's AAR and POM. A
+  release brings the xcframework and AAR its pins list.
 - The plugin's iOS/macOS sources live in
   `flutter/darwin/lychee_player/Sources/lychee_player`, where Flutter's
   Swift Package Manager integration wants them; the podspec compiles the
@@ -516,9 +511,9 @@ Tested: ONLY='hls-*' tool/regression.sh
   SwiftPM resolves relative paths against the symlink and refuses
   targets and binaries outside the package, so `Package.swift` finds
   `sdk/apple` by an absolute path from `#filePath`. It uses the SDK's
-  driver only with complete local frameworks; with the pinned ones it
-  compiles the plugin's copy, since the released core may lack API the
-  checkout's `sdk/apple` calls.
+  driver only with a complete local `lychee.xcframework`; with the
+  pinned one it compiles the plugin's copy, since the released core may
+  lack API the checkout's `sdk/apple` calls.
 - Flutter's Swift Package Manager migration adds the plugin as a local
   package to plugin example projects. Its identity there is the
   directory's (`lychee_player`), not the symlink's (`flutter`), and Xcode
@@ -537,39 +532,30 @@ Tested: ONLY='hls-*' tool/regression.sh
   simulator; `LycheePlayerView` sets the buffer's IOSurface and keeps the
   buffer until the next frame.
 - `tool/build_ffmpeg.sh` enables only listed demuxers, decoders, parsers
-  and protocols. A format that plays in the CLI (Homebrew's full FFmpeg)
-  may fail in the apps: check new formats with `FFMPEG_ROOT=
-  third_party/ffmpeg/macos-arm64 tool/regression.sh`, and add what is
-  missing to the script's lists. Android's optional FFmpeg extension provides cleartext HTTP
-  only (LGPL 2.1+); all TLS goes through `HttpURLConnection`, and AES-128
-  HLS through `javax.crypto`. The cleartext fallback resolves up to five
-  redirects before handing HTTPS back to DataSource. FFmpeg's HLS refuses
-  a URL whose protocol FFmpeg lacks before it calls `io_open`, so without
-  `tool/patches/ffmpeg-hls-https-io-open.patch` its fallback opens no
-  https playlist or segment on Android ("Invalid data found"); keep the
-  patch applying on a new FFmpeg. Its AES-128 segments (`crypto+https://`)
-  are decrypted in `FFmpegDemuxer::IoOpen`, not by FFmpeg. `lychee_cli` from
-  `adb shell` has no Java VM and cannot open HTTPS. Apps need Java to load
-  `liblychee` by name (`System.loadLibrary("lychee")`) so `JNI_OnLoad`
-  keeps the VM for both HTTP and AES.
-- The Flutter plugin never links the system FFmpeg. Build the LGPL one once
-  per platform with `tool/build_ffmpeg.sh PLATFORM <ffmpeg source>` into
-  `third_party/ffmpeg/` (`macos-arm64` and `macos-x86_64`; `ios-sim-arm64`
-  and `ios-sim-x86_64` for the simulator, `ios-arm64` for devices;
-  `android-arm64-v8a`), then `tool/package_ffmpeg_apple.sh` and
-  `tool/build_apple.sh` for Apple; the pod vendors the result from
-  `flutter/darwin/Frameworks`. On Android the optional `lychee-ffmpeg` AAR
-  links `third_party/ffmpeg/android-ABI` and carries it; the base AAR
-  builds independently. Use the FFmpeg major version
-  Homebrew has: the core follows the current FFmpeg API (e.g.
-  `sws_free_context`). After a new FFmpeg build, rerun all of them and
-  `pod install` in `flutter/example/macos` and `flutter/example/ios`.
+  and protocols for Linux. A format that plays with the system FFmpeg on
+  Linux may fail in Linux apps: check new formats with `FFMPEG_ROOT=
+  third_party/ffmpeg/linux-x86_64 tool/regression.sh`, and add what is
+  missing to the script's lists. On Android, HTTP(S) goes through
+  `HttpURLConnection` and AES-128 HLS through `javax.crypto`.
+  `lychee_cli` run from `adb shell` has no Java VM and cannot open
+  HTTP/HTTPS URLs. Apps need Java to load `liblychee` by name
+  (`System.loadLibrary("lychee")`, which `LycheePlayer` does) so
+  `JNI_OnLoad` keeps the VM for both HTTP and AES.
+- The Flutter plugin on Linux never links the system FFmpeg. Build the
+  LGPL one with `tool/build_ffmpeg.sh linux-x86_64 <ffmpeg source>` (or
+  `linux-arm64`) into `third_party/ffmpeg/`, matching the FFmpeg major
+  version pinned in `tool/release.sh` (the core follows the current
+  FFmpeg API, e.g. `sws_free_context`). Apple (`tool/build_apple.sh`),
+  Android (`sdk/android/gradlew -p sdk/android :lychee:publish`), and
+  Windows build without FFmpeg. After rebuilding `lychee.xcframework`,
+  run `pod install` in `flutter/example/macos` and `flutter/example/ios`
+  when building with CocoaPods.
   Subtitles stay basic (decided 2026-10-27, kept 2026-11-09 for TV Play): text, and bitmap subtitles
   as pictures; ASS shows as its plain text, with no libass.
 - The iOS simulator slice must hold both arm64 and x86_64: Flutter builds the
   simulator for both, and CocoaPods silently copies nothing from an
   xcframework slice that lacks one, so the app fails to link with
-  "Framework 'libavcodec' not found". The macOS slice is universal too:
+  "Framework 'lychee' not found". The macOS slice is universal too:
   Flutter builds release macOS apps for both architectures.
 - Apple minimums are macOS 11 and iOS 16 (`tool/apple_framework.sh` and the
   podspec): the Xcode 27 SDK's libc++ warns below macOS 11 / iOS 15, and
@@ -602,12 +588,12 @@ Tested: ONLY='hls-*' tool/regression.sh
   `build/macos/.../lychee_player_example.app` as `flutter build macos`, with
   the test as its entry point; launched by hand it shows a blank window.
   Rebuild the example before handing the binary to anyone.
-- Asking VideoToolbox (through FFmpeg) for BGRA output fails at hwaccel init
-  and FFmpeg quietly falls back to software decoding. Keep its default output
-  and convert with `AppleFrameConverter`. Check `hw=1` in the CLI summary
-  after touching decoder setup.
-- Homebrew's FFmpeg is a GPL build and is linked only by the core's own
-  CMake build (CLI, GLFW example, `tool/regression.sh`), for development.
+- Keep `VTVideoDecoder` outputting NV12 or 10-bit 4:2:0 (`AppleFrameConverter`
+  converts as needed) rather than compressed or BGRA surfaces. Check
+  `hw=1` in the CLI summary after touching decoder setup.
+- Homebrew's FFmpeg is a GPL build and is never linked by the core on
+  macOS; it is used only to generate test media (`tool/regression.sh`)
+  and compare pixels (`tool/frame_check.py`).
 - The Flutter plugin's Android side compiles no C++: it takes the core and
   the frame driver from the AAR `io.github.boyan01.lychee:lychee`, which
   `sdk/android/gradlew -p sdk/android :lychee:publish` puts into
@@ -635,12 +621,11 @@ Tested: ONLY='hls-*' tool/regression.sh
   (the screenshot helper starts slowly).
 - In WSL, `sudo` wants a password, but root needs none from the Windows
   side (`wsl.exe -d Ubuntu-22.04 -u root -- apt-get install ...`), so any
-  package can be installed. It has `nasm`, `libva-dev`, `libgnutls28-dev`,
-  `mingw-w64` and `libz-mingw-w64-dev` (2026-10-26), so `tool/build_ffmpeg.sh
-  linux-x86_64` (GnuTLS) and `windows-x86_64` both build there, and `libglfw3-dev`,
+  package can be installed. It has `nasm`, `libva-dev`, `libdrm-dev`,
+  `libgnutls28-dev` and `zlib1g-dev`, so `tool/build_ffmpeg.sh
+  linux-x86_64` (GnuTLS) builds there, and `libglfw3-dev`,
   `libegl-dev`, `libgles-dev`, `xvfb`, `xdotool` and `imagemagick` for
-  `examples/glfw`. Its mingw-w64 (8.0) headers lack AV1's DXVA
-  structures, so its Windows FFmpeg has no AV1 (the script warns).
+  `examples/glfw`.
   Commands sent through Windows' ssh pass cmd.exe (8191 characters, its
   own quoting): copy scripts over with `scp` and run them from `/mnt/c`.
   Linux has no VAAPI here, so run its regression with `NO_HW=1`.

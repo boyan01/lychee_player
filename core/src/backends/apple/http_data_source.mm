@@ -129,8 +129,6 @@ struct HttpState : std::enable_shared_from_this<HttpState> {
   bool ranges = false;
   // Where the last response came from, after redirects.
   std::string location;
-  // App Transport Security refused cleartext http.
-  bool cleartext_refused = false;
   // Requests since data last arrived.
   int retries = 0;
   bool suspended = false;
@@ -349,7 +347,6 @@ struct HttpState : std::enable_shared_from_this<HttpState> {
         error.localizedDescription.UTF8String ?: "network error");
   }
   if (error.code == NSURLErrorAppTransportSecurityRequiresSecureConnection) {
-    state->cleartext_refused = true;
     state->refused = true;
   }
   state->condition.notify_all();
@@ -491,11 +488,6 @@ int64_t HttpDataSource::Read(int64_t offset, uint8_t* data, size_t size) {
 bool HttpDataSource::seekable() const {
   std::lock_guard<std::mutex> lock(state_->mutex);
   return state_->ranges;
-}
-
-bool HttpDataSource::cleartext_refused() const {
-  std::lock_guard<std::mutex> lock(state_->mutex);
-  return state_->cleartext_refused;
 }
 
 std::string HttpDataSource::url() const {

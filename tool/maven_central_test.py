@@ -43,9 +43,6 @@ class CentralTest(unittest.TestCase):
         self.addCleanup(self.environment.stop)
         for artifact, name in central.filenames(VERSION):
             if name.endswith(".pom"):
-                dependency = (f"<dependencies><dependency><groupId>io.github.boyan01.lychee</groupId>"
-                              f"<artifactId>lychee</artifactId><version>{VERSION}</version>"
-                              "</dependency></dependencies>" if artifact == "lychee-ffmpeg" else "")
                 data = (f'<project xmlns="http://maven.apache.org/POM/4.0.0">'
                         f"<groupId>io.github.boyan01.lychee</groupId><artifactId>{artifact}</artifactId>"
                         f"<version>{VERSION}</version><packaging>aar</packaging>"
@@ -54,10 +51,9 @@ class CentralTest(unittest.TestCase):
                         "<licenses><license><name>MIT</name><url>https://opensource.org/license/mit</url>"
                         "</license></licenses><developers><developer><id>test</id><name>Test</name>"
                         "</developer></developers><scm><connection>scm:git:https://example.org/repo.git"
-                        f"</connection><url>https://example.org/repo</url></scm>{dependency}</project>").encode()
+                        "</connection><url>https://example.org/repo</url></scm></project>").encode()
             elif name.endswith(".aar"):
-                library = "liblychee.so" if artifact == "lychee" else "liblychee_ffmpeg.so"
-                data = archive({f"jni/{abi}/{library}": b"fixture" for abi in
+                data = archive({f"jni/{abi}/liblychee.so": b"fixture" for abi in
                                 ("armeabi-v7a", "arm64-v8a", "x86_64")})
             elif name.endswith("-sources.jar"):
                 data = archive({"Lychee.kt": b"// fixture", "native/include/lychee/lychee.h": b"// fixture"})
@@ -85,7 +81,7 @@ class CentralTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             central.check_bundle(self.output, VERSION, unsigned=True)
         with zipfile.ZipFile(self.output) as result:
-            self.assertEqual(len(result.namelist()), 40)
+            self.assertEqual(len(result.namelist()), 20)
             self.assertTrue(all(name.startswith("io/github/boyan01/lychee/") for name in result.namelist()))
 
     def test_corrupted_artifact_is_rejected(self):
@@ -112,14 +108,6 @@ class CentralTest(unittest.TestCase):
         path.write_bytes(archive({"jni/arm64-v8a/liblychee.so": b"fixture"}))
         with self.assertRaisesRegex(ValueError, "missing armeabi-v7a"):
             central.bundle(self.directory, VERSION, self.output)
-
-    def test_mismatched_extension_version_is_rejected(self):
-        path = self.directory / f"lychee-ffmpeg-{VERSION}.pom"
-        path.write_text(path.read_text().replace(
-            f"<artifactId>lychee</artifactId><version>{VERSION}</version>",
-            "<artifactId>lychee</artifactId><version>0.1.0</version>"))
-        with self.assertRaisesRegex(ValueError, "matching base dependency"):
-            self.bundle()
 
     def test_legacy_coordinates_are_rejected(self):
         path = self.directory / f"lychee-{VERSION}.pom"

@@ -42,12 +42,6 @@ class LycheePlayerPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCal
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         System.loadLibrary("lychee")
-        if (BuildConfig.LYCHEE_WITH_FFMPEG) {
-            // The extension must be registered before Dart creates any player.
-            // Reflection keeps the base-only build independent of its classes.
-            Class.forName("tech.soit.lychee.LycheeFFmpeg")
-                .getMethod("load").invoke(null)
-        }
         context = binding.applicationContext
         // Dart's players open content:// URIs through it.
         LycheePlayer.setContext(context)

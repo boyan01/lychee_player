@@ -244,11 +244,6 @@ class HttpDataSource : public DataSource {
     return location_;
   }
 
-  bool cleartext_refused() const override {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return cleartext_refused_;
-  }
-
   // Disconnecting fails the connect or read in flight on the reader's
   // thread at once, where a flag alone would wait out its timeout.
   void Interrupt() override {
@@ -397,7 +392,6 @@ class HttpDataSource : public DataSource {
       if (CleartextRefused(env, url)) {
         std::lock_guard<std::mutex> lock(mutex_);
         error_ = "cleartext http refused by the network security config";
-        cleartext_refused_ = true;
         refused_ = true;
         return false;
       }
@@ -645,7 +639,6 @@ class HttpDataSource : public DataSource {
   int64_t receive_micros_ = 0;
   bool ranges_ = false;
   std::string location_;
-  bool cleartext_refused_ = false;
   // A 4xx status or a malformed URL: retrying will not help.
   bool refused_ = false;
   // Requests since data last arrived.

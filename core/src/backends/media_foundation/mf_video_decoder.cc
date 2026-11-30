@@ -120,11 +120,9 @@ ColorInfo OutputColor(IMFMediaType* type, ColorInfo color) {
 
 MFVideoDecoder::MFVideoDecoder(uint32_t accepted_storage,
                                VideoDevice device,
-                               bool hardware,
-                               bool native_only)
+                               bool hardware)
     : device_(std::move(device)),
       hardware_(hardware),
-      native_only_(native_only),
       output_textures_(
           device_.type == VideoDevice::Type::kD3D11Adapter &&
           (accepted_storage &
@@ -149,11 +147,6 @@ MFVideoDecoder::~MFVideoDecoder() {
 }
 
 bool MFVideoDecoder::Initialize(const VideoConfig& config, std::string* error) {
-  if (native_only_ && config.codec_private &&
-      !std::dynamic_pointer_cast<const MFCodecPrivate>(config.codec_private)) {
-    *error = "mediafoundation: not a native video stream";
-    return false;
-  }
   const GUID subtype = Subtype(config.codec);
   if (subtype == GUID_NULL) {
     *error = "mediafoundation: unsupported video codec";

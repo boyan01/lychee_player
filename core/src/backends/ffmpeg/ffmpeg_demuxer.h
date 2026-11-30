@@ -3,31 +3,13 @@
 
 #include <atomic>
 #include <deque>
-#include <memory>
-#include <mutex>
 #include <string>
 #include <vector>
 
-#include "media/data_source.h"
 #include "media/demuxer.h"
 
-#if defined(__ANDROID__)
-#include "backends/ffmpeg/cleartext_redirect.h"
-#endif
-
-struct AVDictionary;
 struct AVFormatContext;
-struct AVIOContext;
 struct AVPacket;
-
-// On Apple platforms, Windows and Android FFmpeg reads files and http(s)
-// through DataSource (NSURLSession, WinHTTP, HttpURLConnection), as the
-// FFmpeg-free build does: the system's TLS, certificates and proxy
-// settings. Elsewhere DataSource has no http client, so FFmpeg uses its
-// own protocols.
-#if defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__)
-#define LYCHEE_FFMPEG_DATA_SOURCE 1
-#endif
 
 namespace lychee {
 
@@ -37,12 +19,6 @@ class FFmpegDemuxer : public Demuxer {
   // (NormalizeHttpHeaders()): the input's and what FFmpeg's demuxers open
   // from it (HLS playlists, segments and keys).
   explicit FFmpegDemuxer(std::string headers = {});
-#if defined(LYCHEE_FFMPEG_DATA_SOURCE)
-  // Reads the input through |input|, opened (and partly read) by the
-  // format probe (ProbingDemuxer), rather than opening it again.
-  explicit FFmpegDemuxer(std::unique_ptr<DataSource> input,
-                         std::string headers = {});
-#endif
   ~FFmpegDemuxer() override;
 
   const char* name() const override { return "ffmpeg"; }
@@ -61,40 +37,9 @@ class FFmpegDemuxer : public Demuxer {
 
  private:
   static int InterruptCallback(void* opaque);
-#if defined(LYCHEE_FFMPEG_DATA_SOURCE)
-  struct Io;
-  static int IoOpen(AVFormatContext* s,
-                    AVIOContext** pb,
-                    const char* url,
-                    int flags,
-                    AVDictionary** options);
-  static int IoClose(AVFormatContext* s, AVIOContext* pb);
-  // FFmpeg's own io_open, for what DataSource does not read, with the
-  // caller's headers added to |options| for FFmpeg's http.
-  int DefaultIoOpen(AVFormatContext* s,
-                    AVIOContext** pb,
-                    const char* url,
-                    int flags,
-                    AVDictionary** options);
-  static int ReadPacket(void* opaque, uint8_t* data, int size);
-  static int64_t SeekPacket(void* opaque, int64_t offset, int whence);
-  // Null with |error| set if the source cannot be opened or its first
-  // bytes cannot be read; |cleartext_refused| then says whether FFmpeg's
-  // http should read it instead (DataSource::cleartext_refused()).
-  // |decrypt| reads the source whole and decrypts it with the AES-128 key
-  // and IV in |options|, as FFmpeg's crypto protocol would.
-  AVIOContext* OpenIo(const std::string& url,
-                      std::string* error,
-                      bool* cleartext_refused,
-                      AVDictionary* options,
-                      bool decrypt);
-  void CloseIo(AVIOContext* pb);
-  void RemoveIo(Io* io);
-#else
   // Adds what the input's AVIOContext fetched past |fetched| since
   // |began| (MonotonicMicros()) to the download rate's counts.
   void CountReceived(int64_t fetched, int64_t began);
-#endif
   void BuildMediaInfo();
   // The next packet of an enabled stream from FFmpeg: 0, or FFmpeg's error
   // (AVERROR_EXIT once aborted or interrupted).
@@ -156,33 +101,11 @@ class FFmpegDemuxer : public Demuxer {
     int64_t next = kNoTimestamp;
   };
   std::vector<Timeline> timelines_;
-#if defined(LYCHEE_FFMPEG_DATA_SOURCE)
-  // FFmpeg's own, for URLs DataSource does not read (data:, crypto:).
-  int (*default_io_open_)(AVFormatContext*,
-                          AVIOContext**,
-                          const char*,
-                          int,
-                          AVDictionary**) = nullptr;
-  int (*default_io_close_)(AVFormatContext*, AVIOContext*) = nullptr;
-  // The input's source until FFmpeg opens the input.
-  std::unique_ptr<DataSource> input_;
-  // Every open source: the input's and what demuxers open themselves (HLS
-  // playlists and segments). Interrupt() and Abort() reach them from other
-  // threads under the mutex.
-  mutable std::mutex ios_mutex_;
-  std::vector<std::unique_ptr<Io>> ios_;
-  // Why the last open or read failed, from the source.
-  std::string io_error_;
-#if defined(__ANDROID__)
-  CleartextRedirects redirects_;
-#endif
-#else
   // Bytes FFmpeg's http fetched for the input, and the time those reads
   // took, written by the read thread for download_rate().
   bool measure_rate_ = false;
   std::atomic<int64_t> received_{0};
   std::atomic<int64_t> receive_micros_{0};
-#endif
 };
 
 }  // namespace lychee

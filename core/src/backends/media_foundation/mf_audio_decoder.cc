@@ -234,11 +234,6 @@ bool MFAudioDecoder::CanDecode(AudioCodec codec) {
 bool MFAudioDecoder::Initialize(const AudioConfig& config,
                                 const AudioOutputFormat& output_format,
                                 std::string* error) {
-  if (native_only_ && config.codec_private &&
-      !std::dynamic_pointer_cast<const MFCodecPrivate>(config.codec_private)) {
-    *error = "mediafoundation: not a native audio stream";
-    return false;
-  }
   output_format_ = output_format;
   config_ = config;
   if (Subtype(config.codec) == GUID_NULL || !StartMediaFoundation()) {

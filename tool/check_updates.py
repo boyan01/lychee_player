@@ -5,7 +5,7 @@
   python3 -I tool/check_updates.py --github   also a GitHub notice per update
 
 Dependabot reads none of these pins:
-  FFmpeg    ffmpeg_version in tool/release.sh (what every platform's
+  FFmpeg    ffmpeg_version in tool/release.sh (what Linux's
             FFmpeg builds from, and the source the releases carry)
   GLFW      the URL in examples/glfw/CMakeLists.txt (the Windows harness;
             macOS and Linux take the system's GLFW)

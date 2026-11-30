@@ -13,18 +13,17 @@
 
 namespace lychee {
 
-// Builds without FFmpeg have one demuxer per container. This one opens
-// the input, looks at its first bytes, and hands it to the demuxer for
-// what it finds: DASH, HLS, MPEG-TS, Matroska/WebM, standalone audio, FLV, AVI,
-// MPEG-PS, Windows ASF, and MP4 for anything else. Unknown input fails
-// with MP4's error.
+// Non-Linux platforms have no fallback and use one internal demuxer per
+// container. This one opens the input, looks at its first bytes, and hands it
+// to the demuxer for what it finds: DASH, HLS, MPEG-TS, Matroska/WebM,
+// standalone audio, FLV, AVI, MPEG-PS, Windows ASF, and MP4 for anything else.
+// Unknown input fails with MP4's error.
 //
-// With a fallback (FFmpeg's demuxer), DASH, HLS, MPEG-TS, AVI, MPEG-PS and
-// Windows ASF use native readers. HLS and MPEG-TS join timestamps that start
-// over where FFmpeg does not; ASF uses Windows' own reader and decoder MFTs.
-// The fallback takes everything else, input that OpenDataSource cannot
-// read, and what the own demuxers fail to open or would play only in
-// part (TsDemuxer::set_refuse_skipped_streams(),
+// On Linux with a fallback (FFmpeg's demuxer), DASH, HLS, MPEG-TS, AVI and
+// MPEG-PS use internal readers. HLS and MPEG-TS join timestamps that start
+// over where FFmpeg does not. The fallback takes everything else, input that
+// OpenDataSource cannot read, and what the own demuxers fail to open or would
+// play only in part (TsDemuxer::set_refuse_skipped_streams(),
 // HlsDemuxer::set_refuse_subtitles()).
 class ProbingDemuxer : public Demuxer {
  public:

@@ -10,9 +10,7 @@
 #   tool/tidy.sh --all    # every line of every core/src file
 #
 # Exits 1 when it finds anything. The compile commands come from the
-# core's CMake build, configured (not built) twice into build-tidy*: with
-# FFmpeg, and without FFmpeg, which compiles
-# the FFmpeg-free demuxers and Apple decoders. Files this host does not
+# core's CMake build, configured (not built) into build-tidy. Files this host does not
 # compile (other platforms' backends) are skipped and named. A changed
 # header is checked through the file of the same name next to it, when
 # that exists. Takes Homebrew's LLVM, else clang-tidy from PATH, else the
@@ -53,14 +51,16 @@ configure() {
   cmake -S "$root" -B "$1" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "${@:2}" >/dev/null
 }
-configure "$root/build-tidy" -DLYCHEE_FFMPEG_ROOT="${FFMPEG_ROOT:-}"
-configure "$root/build-tidy-noffmpeg" -DLYCHEE_WITH_FFMPEG=OFF
-mkdir -p "$root/build-tidy/merged"
+flags=()
+if [ "$(uname -s)" = Linux ] && [ -n "${FFMPEG_ROOT:-}" ]; then
+  flags+=(-DLYCHEE_FFMPEG_ROOT="$FFMPEG_ROOT")
+fi
+configure "$root/build-tidy" ${flags[@]+"${flags[@]}"}
 
 # Keep Git's output in files: a large diff can exceed Linux's per-argument
 # limit even when the total command line is smaller than ARG_MAX.
-diff="$root/build-tidy/merged/changed.diff"
-untracked="$root/build-tidy/merged/untracked.txt"
+diff="$root/build-tidy/changed.diff"
+untracked="$root/build-tidy/untracked.txt"
 : >"$diff"
 : >"$untracked"
 if [ "$all" != 1 ]; then
@@ -74,22 +74,15 @@ if [ "$all" != 1 ]; then
   fi
 fi
 
-# Merges the two compile databases (first one wins) and picks the files
-# to check and, unless --all, the lines (clang-tidy's -line-filter).
+# Picks the files to check from build-tidy's compile database and, unless --all,
+# the lines (clang-tidy's -line-filter).
 # Prints the line filter, then the files, one per line.
 plan="$(python3 -I - "$root" "$all" "$diff" "$untracked" <<'EOF'
 import json, os, re, sys
 
 root, all_ = sys.argv[1], sys.argv[2] == "1"
 diff, untracked = (open(path).read() for path in sys.argv[3:5])
-db, seen = [], set()
-for build in ("build-tidy", "build-tidy-noffmpeg"):
-    for entry in json.load(open(os.path.join(root, build, "compile_commands.json"))):
-        if entry["file"] not in seen:
-            seen.add(entry["file"])
-            db.append(entry)
-with open(os.path.join(root, "build-tidy/merged/compile_commands.json"), "w") as f:
-    json.dump(db, f, indent=1)
+seen = {entry["file"] for entry in json.load(open(os.path.join(root, "build-tidy", "compile_commands.json")))}
 
 if all_:
     src = os.path.join(root, "core/src") + os.sep
@@ -143,13 +136,13 @@ if [ "${#files[@]}" = 0 ]; then
   exit 0
 fi
 
-args=(-clang-tidy-binary "$tidy" -p "$root/build-tidy/merged" -quiet -hide-progress)
+args=(-clang-tidy-binary "$tidy" -p "$root/build-tidy" -quiet -hide-progress)
 [ -n "$line_filter" ] && args+=(-line-filter "$line_filter")
 # Homebrew's clang reads its SDK from a config file naming the Command
 # Line Tools' SDK, which machines with only Xcode (CI's) lack: without
 # it no standard header is found.
 [ "$(uname)" = Darwin ] && args+=(-extra-arg="-isysroot$(xcrun --show-sdk-path)")
-out="$root/build-tidy/merged/output.txt"
+out="$root/build-tidy/output.txt"
 status=0
 "$run" "${args[@]}" "${files[@]}" >"$out" 2>&1 || status=$?
 

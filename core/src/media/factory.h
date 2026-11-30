@@ -17,8 +17,7 @@
 
 namespace lychee {
 
-// Creates the implementations compiled into this build, or registered by
-// Android's optional FFmpeg extension before the first player is created.
+// Creates the implementations compiled into this build.
 
 // The input's http(s) requests carry |headers| (NormalizeHttpHeaders()).
 // With |audio| inputs, a MergingDemuxer plays them beside the URL opened.

@@ -167,10 +167,6 @@ class PrefetchingDataSource : public DataSource {
     std::lock_guard<std::mutex> lock(mutex_);
     return done_ ? source_->url() : url_;
   }
-  bool cleartext_refused() const override {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return done_ ? source_->cleartext_refused() : cleartext_refused_;
-  }
   std::string error() const override {
     std::lock_guard<std::mutex> lock(mutex_);
     return done_ ? source_->error() : error_;
@@ -216,7 +212,6 @@ class PrefetchingDataSource : public DataSource {
       size_ = source_->size();
       seekable_ = source_->seekable();
       url_ = source_->url();
-      cleartext_refused_ = source_->cleartext_refused();
       error_ = source_->error();
       transfer_rate_ = source_->transfer_rate();
       if (n <= 0) {
@@ -246,7 +241,6 @@ class PrefetchingDataSource : public DataSource {
   int64_t size_ = -1;
   bool seekable_ = true;
   std::string url_;
-  bool cleartext_refused_ = false;
   std::string error_;
   int64_t transfer_rate_ = -1;
 };

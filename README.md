@@ -12,17 +12,18 @@ Flutter plugin, a Swift package, an Android library and Rust crates.
 ## Features
 
 - **Hardware decoding** through VideoToolbox (macOS, iOS), MediaCodec
-  (Android), Media Foundation and D3D11VA (Windows) and VAAPI (Linux),
+  (Android), Media Foundation (Windows) and VAAPI (Linux),
   falling back to software when the hardware gives up.
-- **Formats**: MP4, Matroska/WebM, MPEG-TS, HLS, MP3, FLAC, WAV, ADTS
-  and Ogg without FFmpeg on Apple, Windows and Android; Windows also
+- **Formats**: MP4, Matroska/WebM, MPEG-TS, HLS, DASH, MP3, FLAC, WAV, ADTS
+  and Ogg (Opus and FLAC everywhere; Vorbis on Android and Linux); Windows also
   reads ASF (WMV/WMA) through the system. FLV (H.264, HEVC or AV1 with
-  AAC, and HTTP-FLV live streams), AVI and MPEG-PS also have native
-  readers; AVI and MPEG-PS need a system decoder for the file's codecs. Ogg Vorbis needs FFmpeg on Apple and Windows.
-  More codecs and containers use optional LGPL FFmpeg.
+  AAC, and HTTP-FLV live streams), AVI and MPEG-PS also have internal
+  readers; AVI and MPEG-PS need a system decoder for the file's codecs on
+  macOS, iOS, Android and Windows. Linux uses LGPL FFmpeg for additional
+  containers and software/VAAPI decoding.
 - **HLS**: adaptive variants, fragmented MP4 segments, AES-128, alternate
   audio and subtitle renditions.
-- **DASH** (VOD, in every build): segment templates, timelines, lists and
+- **DASH** (VOD): segment templates, timelines, lists and
   indexes; Representations as adaptive variants, AdaptationSets as audio
   and subtitle tracks. Separate audio files (a video-only and an
   audio-only URL) open as one input.
@@ -31,7 +32,7 @@ Flutter plugin, a Swift package, an Android library and Rust crates.
   video and subtitle track selection.
 - **Subtitles**: text (SRT, WebVTT, tx3g, IMSC), drawn by the views in a
   style the app sets or left to it, and bitmap subtitles (PGS and IMSC
-  images; DVB and VobSub with FFmpeg) as pictures; subtitle files and URLs (SRT, WebVTT,
+  images; DVB and VobSub on Linux) as pictures; subtitle files and URLs (SRT, WebVTT,
   ASS) beside the media, in UTF-8, UTF-16 or a legacy encoding such as
   GBK or Big5; a subtitle delay.
 - **HDR** video tone-mapped to SDR, or kept as HDR on Apple displays and
@@ -58,25 +59,26 @@ LycheeVideo(player); // in the widget tree
 
 ## Platforms
 
-| Platform | Minimum | Hardware decoding | Without FFmpeg |
+| Platform | Minimum | Hardware decoding | FFmpeg |
 | --- | --- | --- | --- |
-| macOS | 11 | VideoToolbox | Yes |
-| iOS | 16 | VideoToolbox | Yes |
-| Android | API 26 (arm64-v8a, armeabi-v7a, x86_64) | MediaCodec | Yes (default) |
-| Windows | 10 | Media Foundation, D3D11VA | Yes |
-| Linux | Ubuntu 22.04 (x86_64, arm64) | VAAPI | No, FFmpeg is required |
+| macOS | 11 | VideoToolbox | No (FFmpeg-free, MIT) |
+| iOS | 16 | VideoToolbox | No (FFmpeg-free, MIT) |
+| Android | API 26 (arm64-v8a, armeabi-v7a, x86_64) | MediaCodec | No (FFmpeg-free, MIT) |
+| Windows | 10 | Media Foundation | No (FFmpeg-free, MIT) |
+| Linux | Ubuntu 22.04 (x86_64, arm64) | VAAPI | Required (LGPL) |
 
-Without FFmpeg, each platform decodes with its own codecs: H.264 and
-HEVC everywhere, VP9 and AV1 where the system has them (Windows needs
-the Store's video extensions for HEVC, VP9 and AV1), AAC, MP3, Opus,
-FLAC, ALAC and AC-3.
-FFmpeg adds the remaining containers and codecs, and a software
-decoder for anything the system lacks.
+macOS, iOS, Android and Windows are completely FFmpeg-free (pure MIT/BSD)
+and use internal demuxers with each platform's own decoders: H.264 and
+HEVC everywhere, VP8 (Android), VP9 and AV1 where the system has them
+(Windows needs the Store's video extensions for HEVC, VP9 and AV1; Apple
+requires hardware AV1 support such as M3 or A17 Pro), plus AAC, MP3,
+Opus, FLAC, ALAC and AC-3 (with Vorbis on Android and WMA on Windows).
+Linux requires LGPL FFmpeg (with dav1d for software AV1) linked
+dynamically for decoding and containers beyond the internal demuxers.
 
 ## Documentation
 
-- [Flutter plugin](flutter/README.md): install, platform setup, FFmpeg,
-  API.
+- [Flutter plugin](flutter/README.md): install, platform setup, API.
 - [Native SDKs](docs/native-sdks.md): Swift, Android, Rust and the C ABI.
 - [Development](docs/development.md): building the core, the CLI and
   native harnesses, and checking frames and audio.
@@ -89,8 +91,10 @@ decoder for anything the system lacks.
 
 MIT, see [LICENSE](LICENSE).
 
-FFmpeg is used under the LGPL: every shipped build is LGPL-only and
-linked dynamically. An app must ship the notices in
-[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) (Chromium, FFmpeg, dav1d),
-which the prebuilt core carries (`lychee.framework`, and
+macOS, iOS, Android and Windows builds contain no FFmpeg or LGPL code
+(the core is MIT with BSD-3-Clause code ported from Chromium). Only Linux
+builds link FFmpeg dynamically under the LGPL (v2.1 or later, with
+BSD-2-Clause dav1d). An app must ship the applicable notices in
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES), which the prebuilt core
+already carries (`lychee.framework`, and
 `META-INF/lychee/THIRD_PARTY_NOTICES` in Android APKs).

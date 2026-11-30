@@ -5,8 +5,7 @@ For a compatibility sweep over sample collections (FFmpeg's FATE suite,
 MPEG's file format conformance files, Chromium's media/test/data):
 
   python3 -I tool/compat_sweep.py --ffprobe ffprobe OUT.tsv ROOT \\
-      noffmpeg=build-noffmpeg/examples/cli/lychee_cli \\
-      ffmpeg=build/examples/cli/lychee_cli
+      build=build/examples/cli/lychee_cli
 
 ffprobe picks the files (any with an audio or video stream) and names
 their format and codecs. Each build plays each file on the virtual clock

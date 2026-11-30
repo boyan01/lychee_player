@@ -75,28 +75,12 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         // For content:// URLs; the player opens before the view exists.
         LycheePlayer.setContext(this)
-        // Reflection is only for this harness: the same example also builds
-        // without the optional AAR. Apps call LycheeFFmpeg.load() directly.
-        val extension = intent.getStringExtra("ffmpeg")
-        if (extension != null && extension != "late") {
-            loadFFmpeg(extension)
-        }
         val url = intent.getStringExtra("url") ?: "http://127.0.0.1:8765/h264_aac.mp4"
         initialUrl = url
         alternateUrl = intent.getStringExtra("soak_url")
         soakEveryMs = ((intent.getStringExtra("soak")?.toDoubleOrNull() ?: 0.0) * 1000).toLong()
         nextSoakMs = SystemClock.elapsedRealtime() + soakEveryMs
         player = LycheePlayer(hardwareDecoding = intent.getBooleanExtra("hw", true))
-        if (extension == "twice") loadFFmpeg("load")
-        if (extension == "late") {
-            try {
-                loadFFmpeg("load")
-                error("Late FFmpeg load was accepted")
-            } catch (e: java.lang.reflect.InvocationTargetException) {
-                check(e.cause is IllegalStateException)
-                Log.i("lychee-example", "ffmpeg: late load rejected: ${e.cause?.message}")
-            }
-        }
         player.isLooping = true
         player.open(url)
         player.subtitleDelayMs =
@@ -142,35 +126,6 @@ class MainActivity : Activity() {
         intent.getStringExtra("seconds")?.toDoubleOrNull()?.takeIf { it > 0 }?.let { seconds ->
             handler.postDelayed(quitTask, (seconds * 1000).toLong())
         }
-    }
-
-    private fun loadFFmpeg(mode: String) {
-        val load = Class.forName("tech.soit.lychee.LycheeFFmpeg").getMethod("load")
-        if (mode == "missing") {
-            try {
-                load.invoke(null)
-                error("Missing FFmpeg library was accepted")
-            } catch (e: java.lang.reflect.InvocationTargetException) {
-                check(e.cause is IllegalStateException)
-                check(e.cause?.message?.contains("Cannot load") == true)
-                Log.i("lychee-example", "ffmpeg: missing library rejected")
-            }
-            return
-        }
-        if (mode == "concurrent") {
-            val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
-            val threads = List(8) {
-                Thread {
-                    try { load.invoke(null) } catch (e: Throwable) { failures.add(e) }
-                }.apply { start() }
-            }
-            threads.forEach { it.join() }
-            check(failures.isEmpty()) { failures.toString() }
-        } else {
-            load.invoke(null)
-            if (mode == "twice") load.invoke(null)
-        }
-        Log.i("lychee-example", "ffmpeg: $mode loaded")
     }
 
     private fun scheduleSnapshots(spec: String?) {

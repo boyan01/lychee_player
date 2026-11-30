@@ -37,18 +37,11 @@ building on top of them.
    HDMI audio endpoint goes away so WASAPI reopens, then ~5 s of audio
    glitches. The Flutter example does not: the engine's ANGLE context is
    lost (`EGL Error: Context Lost (12302)`) and it draws nothing until it
-   exits; that is Flutter's engine, not the plugin. HEVC without the Store's HEVC Video Extensions (should fall
-   back to D3D11VA at open) waits on the user: the PC has the free "from
-   Device Manufacturer" package, which neither winget nor the HK Store
-   offers again (only the paid 9NMZLZ57R3T7), so it was not uninstalled.
-   Also audible output. FFmpeg's D3D11VA decoding has not run since
-   output textures are pooled (2026-11-02): Media Foundation takes every
-   file the examples play; it needs a stream MF refuses and D3D11VA
-   decodes, checked with `lychee_glfw --snapshot` and `frame_check.py`.
-   ASF/WMV has no decoder but the system's, and on CI's Windows Server
-   it opens and decodes nothing (`video decoding failed`), so CI skips
-   `asf-wmv2` (`NATIVE_WMV=0`); it played on Windows 11 Pro (2026-11-07).
-   Windows N and Server users get that same error.
+   exits; that is Flutter's engine, not the plugin. Also audible output.
+   ASF/WMV uses the system decoders, and on CI's Windows Server it opens
+   and decodes nothing (`video decoding failed`), so CI skips `asf-wmv2`
+   (`NATIVE_WMV=0`); it played on Windows 11 Pro (2026-11-07). Windows N
+   and Server users get that same error.
 3. **Linux**: VAAPI on AMD, hardware decoding on arm64, and audio
    on a real sound card (WSLg's `RDPSink` runs 0.3-0.4% slow, so video
    holds a frame every ~3 s to follow it; an arm64 VMware VM's card plays
@@ -103,6 +96,16 @@ building on top of them.
   Targeted parser tests pass. The correction is not in the installed TV build;
   device rollout/playback remains unverified and was not performed in this task.
 
+- **Android VP8 hardware decoding**: the Xiaomi 14 exposes only the
+  software VP8 path, so checking the MediaCodec hardware VP8 path needs
+  another phone.
+
+- **Windows Opus MFT after a flush**: Media Foundation's Opus MFT after
+  a flush is unchecked: `MFAudioDecoder` corrects the first output's
+  time only when less than one packet is missing. Seeks now read Opus
+  from 80 ms early, which covers a decoder that drops the seek preroll as
+  Android's does.
+
 ## Known defects
 
 - **Android paused Surface frame beyond the replay budget.** The decoder
@@ -110,13 +113,6 @@ building on top of them.
   4096 packets. Done when a replacement Surface can also redraw if that
   GOP exceeds the budget and the source cannot read it again. That needs a
   retained image because MediaCodec's submitted output buffer is gone.
-
-- **HTTP-FLV restart on macOS CI** (2026-11-11, run 42938537741):
-  `http-flv-live-restart` with the shipped FFmpeg decoded only 120 of
-  240 frames after a request timed out. The cause has not reproduced
-  locally; the Windows fixture's socket-close bug does not explain it
-  on macOS. Done when the timeout is explained and the CI case passes
-  without weakening its decoded-frame check.
 
 - **macOS MP3 fuzz run leak report** (2026-11-07): `FUZZ_TARGET=mp3
   tool/fuzz.sh` completed 116,883 inputs without a crash artifact, but
@@ -148,11 +144,6 @@ building on top of them.
   2-frame clip repeated opens with a duration of 66 ms (found
   2026-11-03). Done when such a file's duration and seeks cover every
   run, as a regression case shows.
-- **Raw elementary streams through FFmpeg** (`.h264`, `.hevc`, `.vvc`
-  from the FATE suite, Windows, 2026-11-04): they open with no duration,
-  decode nothing through Media Foundation, and a seek ends playback with
-  "seek failed" instead of being ignored. Done when such a file plays and
-  an unseekable seek leaves it playing.
 - **HEVC, and H.264 with POC type 1, without composition offsets**:
   MP4s with B-frames and no `ctts` get display times from the pictures
   (`DecodeOrderTimestamps`) only for H.264 with POC type 0 or 2; the
@@ -163,18 +154,18 @@ building on top of them.
   run 42776609119): "input ended at 6.000 s, before its duration of
   8.066 s" after the track switch; three runs on the Windows PC passed.
   Done when the cause is known or it no longer fails on CI.
-- **Seen once in the 2026-11-04 Windows sweep, unchecked**: FATE's
-  `cover_art.flac` ends at 0.186 s with FFmpeg's "invalid residual";
-  Chromium's `bear-1280x720-av_frag.mp4` ends early without FFmpeg and
-  with "audio decoding failed" with it. Done when each is explained or
-  plays to its end.
+- **Seen once in the 2026-11-04 Windows sweep, unchecked**: Chromium's
+  `bear-1280x720-av_frag.mp4` ends early on Windows. Done when it is
+  explained or plays to its end.
 
-- **Live HLS through FFmpeg does not seek** (2026-11-09): the FFmpeg
-  fallback (variants the native HLS reader cannot decode, SAMPLE-AES,
-  subtitle renditions only FFmpeg reads) refuses seeks in a live
-  playlist, so such input reports no seekable range. Done when a
-  `http-hls-live-window` case through that fallback seeks back and
-  returns to the edge.
+- **Windows Media Foundation unsupported configurations decode nothing**:
+  Media Foundation opens some video it then never decodes, so playback
+  runs to the end with `decoded=0` and no error: VP9 4:2:2 and 4:4:4
+  (with alpha too), HEVC RExt 12-bit and 4:4:4 RGB (ProcessInput
+  `0xc00d3e8c`), AV1 4:4:4 (FATE suite, Windows 11 26100, 2026-11-04).
+  Done when `MFVideoDecoder` refuses such configurations at open
+  (profile, chroma, bit depth) or fails on the first rejected input, so
+  the track reports an error.
 - **Paused behind live past the window** (2026-11-09): live HLS paused
   (or seeked back) longer than a sliding playlist keeps its segments
   fails when the next segment has left the playlist, instead of moving
@@ -188,14 +179,14 @@ building on top of them.
   record mid-stream. Done when a stream that switches resolution after a
   reconnect plays on (a renderer replacement, as a track change does).
 
-- **Mono audio level**: the FFmpeg backend upmixes mono to stereo 3 dB
-  down (swresample's center mix level, 1/sqrt(2) per channel), while
-  AudioToolbox and Android's `ChannelMatrix` copy it to both channels
-  at full level, so a mono file plays 3 dB quieter with FFmpeg than
-  without (`h264_aac.mp4`: peak 0.13 against 0.19; Windows' Media
-  Foundation and Linux unchecked). Done when every backend plays mono
-  at one level (copying it, as Chromium's `ChannelMixer` does) and
-  `audio-gain-peak` checks that one level.
+- **Mono audio level**: the Linux FFmpeg backend upmixes mono to stereo
+  3 dB down (swresample's center mix level, `1/sqrt(2)` per channel),
+  while Apple's AudioToolbox and Android's `ChannelMatrix` copy it to
+  both channels at full level, so a mono file plays 3 dB quieter on
+  Linux than on Apple and Android (`h264_aac.mp4`: peak 0.13 against
+  0.19; Windows' Media Foundation unchecked). Done when every backend
+  plays mono at one level (copying it, as Chromium's `ChannelMixer`
+  does) and `audio-gain-peak` checks that one level.
 
 - **Android Surface snapshots**: `LycheePlayerView.snapshot()` uses
   PixelCopy, whose padded-YUV Surface readback applies a crop/scale that
@@ -285,7 +276,7 @@ What the review of 2026-11-02 found and left, by expected gain.
      five platforms and has no player of its own; it needs a local
      checkout (`AIRPLAY_LYCHEE_ROOT`) on every platform, so its CI and
      release jobs cannot build yet. Done when they take lychee from a
-     release (the Apple frameworks, the AAR, the core's source) instead.
+     release (the Apple xcframework, the AAR, the core's source) instead.
 2. **HDR beyond Apple's SDK**:
    - Flutter: textures are 8-bit SDR on every platform, so the plugin
      stays on tone-mapped BGRA.
@@ -347,45 +338,30 @@ reaches (C ABI, Flutter, Rust, Swift, Kotlin), like any feature.
 9. **Android thumbnail pixel checks** (#10): the emulator checks thumbnail
    cancellation and reuse through MediaCodec. Done when the Android harness
    also checks thumbnails of `h264_aac.mp4` and `rotated.mp4` with
-   `tool/frame_check.py` in the FFmpeg-free build.
-## FFmpeg-free builds
+   `tool/frame_check.py`.
 
-The goal is FFmpeg-free builds on Apple platforms, Windows and Android;
-Linux keeps FFmpeg (no system audio decoder or demuxer). Apple plays MP4,
-Matroska/WebM, MPEG-TS and HLS without it, and ships
-`lychee_noffmpeg.xcframework`; Windows plays the same containers (H.264,
-HEVC, VP9 and AV1 in hardware or software, the latter three with their
-Store extensions; AAC, MP3, FLAC, ALAC and Opus), and Android too (video
-H.264, HEVC, VP8, VP9 and AV1), each reading http(s) through the system (WinHTTP,
-`HttpURLConnection`).
+## Native format and subtitle gaps
 
-1. **Containers**: DVB and ID3 timed
-   metadata in TS are ignored (FFmpeg's build drops them too): the C ABI
-   has no channel for timed data, which would take a track type, an
-   event and an acquire call for its bytes at the clock's time (like
-   subtitles), in every binding; worth it once a caller needs it (HLS
-   ad markers, live captions' ID3).
-2. **Bitmap subtitles**: DVB and VobSub still need FFmpeg. Done when
-   `subtitle-dvb` and `subtitle-vobsub` pass with `NO_FFMPEG=1`.
-3. **Android**: VP8 hardware decoding needs another phone: the Xiaomi 14
-   exposes only the software VP8 path, so it cannot close that hardware check.
-4. **Windows**: Media Foundation's Opus MFT after a flush is unchecked:
-   `MFAudioDecoder` corrects the first output's time only when less than
-   one packet is missing. Seeks now read Opus from 80 ms early, which
-   covers a decoder that drops the seek preroll as Android's does.
-5. **Windows**: Media Foundation opens some video it then never decodes,
-   so playback runs to the end with `decoded=0` and no error: VP9 4:2:2
-   and 4:4:4 (with alpha too), HEVC RExt 12-bit and 4:4:4 RGB
-   (ProcessInput 0xc00d3e8c), AV1 4:4:4 (FATE suite, Windows 11 26100,
-   2026-11-04). Done when `MFVideoDecoder` refuses such configurations at
-   open (profile, chroma, bit depth) or fails on the first rejected
-   input, so the track reports an error.
-6. **Standalone audio metadata and chaining**: the native MP3 reader
+macOS, iOS, Android and Windows use only platform decoders and internal
+demuxers, subtitles and HTTP stacks (zero FFmpeg); Linux uses FFmpeg
+(no system audio decoder or demuxer). The remaining format and subtitle
+gaps on the FFmpeg-free platforms are:
+
+1. **Containers**: DVB and ID3 timed metadata in TS are ignored (the
+   FFmpeg backend drops them too): the C ABI has no channel for timed
+   data, which would take a track type, an event and an acquire call for
+   its bytes at the clock's time (like subtitles), in every binding;
+   worth it once a caller needs it (HLS ad markers, live captions' ID3).
+2. **Bitmap subtitles**: DVB and VobSub are currently decoded only on
+   Linux (through FFmpeg). Done when `subtitle-dvb` and `subtitle-vobsub`
+   pass without FFmpeg on macOS, iOS, Android and Windows.
+3. **Standalone audio metadata and chaining**: the native MP3 reader
    reads ordinary ID3v2.3/v2.4 APIC cover frames, but skips ID3 tags,
-   extended headers, unsynchronized or transformed frames, and ID3v2.2 pictures; the Ogg reader
-   handles one logical audio stream, not chained Ogg files. Done when
-   `artwork-id3` passes without FFmpeg and a chained Opus/Vorbis file
-   plays and seeks across its logical-stream boundary.
+   extended headers, unsynchronized or transformed frames, and ID3v2.2
+   pictures; the Ogg reader handles one logical audio stream, not
+   chained Ogg files. Done when `artwork-id3` passes with the native MP3
+   reader and a chained Opus/Vorbis file plays and seeks across its
+   logical-stream boundary.
 
 ## Distribution and infrastructure
 

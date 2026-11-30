@@ -19,18 +19,16 @@
 #   ONLY='seek-* rate-2x' tool/regression.sh   # Only cases matching a glob
 #   JOBS=1 tool/regression.sh     # Cases one at a time (default: half the
 #                                 # cores, a quarter under TSan)
-#   FFMPEG_ROOT=third_party/ffmpeg/macos-arm64 tool/regression.sh
-#                                 # The shipped FFmpeg (tool/build_ffmpeg.sh)
-#                                 # instead of the system's, in build-lgpl/
-#   NO_FFMPEG=1 tool/regression.sh  # macOS without FFmpeg, in build-noffmpeg/:
-#                                 # only the cases with MP4, Matroska,
-#                                 # WebM, MPEG-TS and HLS media, text/bitmap subtitles
+#   FFMPEG_ROOT=third_party/ffmpeg/linux-x86_64 tool/regression.sh
+#                                 # Linux only: the shipped FFmpeg
+#                                 # (tool/build_ffmpeg.sh) instead of the
+#                                 # system's, in build-lgpl/
 #   MEDIA_ONLY=1 tool/regression.sh # Only generate the media (for the Swift
 #                                 # and Rust tests), no build
 #
 # Windows: Git Bash (or MSYS2) started from a Visual Studio x64 developer
-# environment, so CMake's Ninja build finds MSVC, with FFMPEG_ROOT set
-# (there is no system FFmpeg) and a GPL ffmpeg.exe on PATH for the media:
+# environment, so CMake's Ninja build finds MSVC, with a GPL ffmpeg.exe on
+# PATH for the test media:
 #   cmd /c "vcvars64.bat && bash tool/regression.sh"
 set -u
 
@@ -87,29 +85,48 @@ else
   build="$root/build"
   flags=()
 fi
-if [ -n "${FFMPEG_ROOT:-}" ]; then
+has_ffmpeg=0
+[ "$(uname -s)" = Linux ] && has_ffmpeg=1
+if [ "$has_ffmpeg" = 1 ] && [ -n "${FFMPEG_ROOT:-}" ]; then
   build="$build-lgpl"
   flags+=(-DLYCHEE_FFMPEG_ROOT="$(abspath "$FFMPEG_ROOT")")
-  # Windows finds DLLs on PATH.
-  [ "$windows" = 1 ] && PATH="$(cd "$FFMPEG_ROOT" && pwd)/bin:$PATH"
-elif [ "$windows" = 1 ] && [ "${NO_FFMPEG:-0}" != 1 ] && [ "${MEDIA_ONLY:-0}" != 1 ]; then
-  echo "Windows has no system FFmpeg: set FFMPEG_ROOT (tool/build_ffmpeg.sh windows-x86_64)" >&2
-  exit 1
 fi
-if [ "${NO_FFMPEG:-0}" = 1 ]; then
-  build="$build-noffmpeg"
-  flags+=(-DLYCHEE_WITH_FFMPEG=OFF)
-fi
-# MPEG-TS and HLS go to the core's own demuxers on Apple and Windows in
-# both builds, and on Linux (assembly/factory.cc); elsewhere FFmpeg's
-# demuxer reads them.
+# MPEG-TS and HLS go to the core's own demuxers on Apple, Windows, and
+# Linux (assembly/factory.cc).
 own_ts=0
 case "$(uname)" in Darwin | Linux) own_ts=1 ;; esac
 [ "$windows" = 1 ] && own_ts=1
-# FFmpeg reads files and http(s) through DataSource on Apple and Windows
-# (ffmpeg_demuxer.h); on Linux through its own protocols.
+# Apple and Windows read files and http(s) through DataSource; on Linux
+# FFmpeg reads through its own protocols (ffmpeg_demuxer.h).
 data_source=0
 { [ "$(uname)" = Darwin ] || [ "$windows" = 1 ]; } && data_source=1
+
+# Platform decoder capabilities for optional/FFmpeg-only codecs.
+has_hevc=1
+has_vp9=1
+has_av1_sw=0
+has_ac3=1
+has_mpeg2=0
+has_mpeg4=0
+has_wmv=0
+if [ "$has_ffmpeg" = 1 ]; then
+  has_mpeg2=1
+  has_mpeg4=1
+  if [ -z "${FFMPEG_ROOT:-}" ] || grep -q dav1d "$FFMPEG_ROOT/lib/pkgconfig/libavcodec.pc" 2>/dev/null; then
+    has_av1_sw=1
+  fi
+elif [ "$(uname)" = Darwin ]; then
+  [ "${NO_HW:-0}" = 1 ] && has_vp9=0
+  has_mpeg2=1
+elif [ "$windows" = 1 ]; then
+  has_hevc="${NATIVE_HEVC:-1}"
+  has_vp9="${NATIVE_VP9:-1}"
+  has_av1_sw="${NATIVE_AV1:-1}"
+  has_ac3="${NATIVE_AC3:-1}"
+  [ "${NATIVE_MPEG2:-0}" = 1 ] && has_mpeg2=1
+  has_mpeg4="${NATIVE_MPEG4:-1}"
+  has_wmv="${NATIVE_WMV:-1}"
+fi
 
 # Test media, generated once. Synthetic so the expected output is known.
 gen() {
@@ -183,7 +200,7 @@ gen audio_only.mp3 -f lavfi -i sine=frequency=880:sample_rate=44100 -t 8 -c:a li
 gen audio_vbr.mp3 -f lavfi -i sine=frequency=880:sample_rate=44100 -t 8 -c:a libmp3lame -q:a 3
 gen audio_only.flac -f lavfi -i sine=frequency=880:sample_rate=44100 -t 8 -c:a flac
 gen audio_pcm.wav -f lavfi -i sine=frequency=880:sample_rate=44100 -t 8 -ac 2 -c:a pcm_s16le
-if [ "${NO_FFMPEG:-0}" != 1 ] && [ -z "${FFMPEG_ROOT:-}" ]; then
+if [ "$has_ffmpeg" = 1 ] && [ -z "${FFMPEG_ROOT:-}" ]; then
   # AU and G.711 are available in a full FFmpeg build.
   for law in alaw mulaw; do
     gen "$law.au" -f lavfi -i sine=frequency=440:sample_rate=8000 -t 2 -c:a "pcm_$law"
@@ -869,10 +886,8 @@ python3 -I "$root/tool/media_server_test.py" || exit 1
 
 # The HDR reference is checked against independently generated light,
 # before comparing the player's colored HDR frames with that reference.
-if [ "${NO_FFMPEG:-0}" != 1 ]; then
-  python3 -I "$root/tool/frame_check_test.py" || exit 1
-  python3 -I "$root/tool/android_compositor_check_test.py" || exit 1
-fi
+python3 -I "$root/tool/frame_check_test.py" || exit 1
+python3 -I "$root/tool/android_compositor_check_test.py" || exit 1
 
 # Unit tests first: they pinpoint a failure the playback cases only show.
 unit_out="$("$build/core/test/lychee_unittests" 2>&1)"
@@ -1216,39 +1231,10 @@ selected() {
   done
   return 1
 }
-# Without FFmpeg: MP4, Matroska, WebM, MPEG-TS and HLS, with text/PNG subtitles.
-plays_without_ffmpeg() {
-  case "$1" in
-    # DVB and VobSub need FFmpeg; IMSC PNG uses the shared reader.
-    subtitle-dvb | subtitle-vobsub | artwork-id3) return 1 ;;
-    audio-container-vorbis | seek-audio-container-vorbis) return 1 ;;
-    avi-mpeg4 | seek-avi-mpeg4) [ "$windows" = 1 ] || return 1 ;;
-    # Windows uses the Store AV1 extension; Apple needs newer hardware.
-    av1-software | av1-mp4-software | av1-flv-software) [ "$windows" = 1 ] || return 1 ;;
-    # Not media, in either build.
-    error-format) return 0 ;;
-  esac
-  local arg
-  for arg in "$@"; do
-    [[ "$arg" == "$media"/* ]] || continue
-    case "$arg" in
-      *.mp4 | *.m4a | *.mkv | *.webm | *.ts | *.m2ts | *.m3u8 | *.mpd | \
-      *.mp3 | *.flac | *.wav | *.aac | *.ogg | *.opus | *.flv | *.avi | *.mpg | *.vob) ;;
-      *.wmv | *.asf) [ "$windows" = 1 ] || return 1 ;;
-      *) return 1 ;;
-    esac
-    # VideoToolbox decodes VP9 only in hardware.
-    [ "$windows" != 1 ] && [ "${NO_HW:-0}" = 1 ] && [[ "$arg" == *vp9* ]] && return 1
-  done
-  return 0
-}
 # par|seq check|expect NAME ...
 run_case() {
   local mode="$1"; shift
   selected "$2" || return 0
-  if [ "${NO_FFMPEG:-0}" = 1 ] && ! plays_without_ffmpeg "${@:2}"; then
-    return 0
-  fi
   case_count=$((case_count + 1))
   local file
   file="$results/$(printf %03d "$case_count")"
@@ -1272,32 +1258,35 @@ seq_() { run_case seq "$@"; }
 par check h264          1 - -- "$media/h264_aac.mp4"
 # Every frame from the start, not only from the first keyframe stss lists.
 par expect stss-late "summary: state=ended .* decoded=120 " -- "$media/stss_late.mp4"
-par check hevc10        1 - -- "$media/hevc10.mp4"
+[ "$has_hevc" = 1 ] && par check hevc10 1 - -- "$media/hevc10.mp4"
 # VideoToolbox's VP9 hangs on the Intel Mac these run on: the player
 # gives up on it after 4 s and decodes in software.
 vp9_hw=1
 [ "$(uname -sm)" = "Darwin x86_64" ] && vp9_hw=0
-par check vp9           $vp9_hw - -- "$media/vp9_opus.webm"
-par check vp9-mp4       $vp9_hw - -- "$media/vp9.mp4"
-# The shipped FFmpeg decodes AV1 in software only with dav1d
-# (tool/build_ffmpeg.sh).
-if [ "${NO_FFMPEG:-0}:$windows" = 1:1 ] || [ -z "${FFMPEG_ROOT:-}" ] ||
-  grep -q dav1d "$FFMPEG_ROOT/lib/pkgconfig/libavcodec.pc" 2>/dev/null; then
+if [ "$has_vp9" = 1 ]; then
+  par check vp9           $vp9_hw - -- "$media/vp9_opus.webm"
+  par check vp9-mp4       $vp9_hw - -- "$media/vp9.mp4"
+fi
+# The shipped Linux FFmpeg decodes AV1 in software only with dav1d
+# (tool/build_ffmpeg.sh); Windows uses the Store AV1 extension.
+if [ "$has_av1_sw" = 1 ]; then
   par check av1-software  0 - -- --no-hw "$media/av1.mkv"
   par check av1-mp4-software 0 - -- --no-hw "$media/av1.mp4"
   par check av1-flv-software 0 - -- --no-hw "$media/av1_aac.flv"
 fi
-# Without FFmpeg on Apple, AV1 needs a hardware decoder (M3, A17 Pro):
-# elsewhere the video track is off and the audio plays to the end.
-[ "${NO_FFMPEG:-0}" = 1 ] && [ "$windows" != 1 ] &&
+# On Apple, AV1 needs a hardware decoder (M3, A17 Pro): elsewhere the
+# video track is off and the audio plays to the end.
+if [ "$(uname)" = Darwin ]; then
   par expect av1-videotoolbox "track 0: video av1 " "summary: state=ended position=10\.0" -- "$media/av1.mkv"
-[ "${NO_FFMPEG:-0}" = 1 ] && [ "$windows" != 1 ] &&
   par expect av1-mp4-videotoolbox "track 0: video av1 " "summary: state=ended position=10\.0" -- "$media/av1.mp4"
-if [ "${NO_FFMPEG:-0}" = 1 ] && [ "$windows" = 1 ]; then
+fi
+if [ "$windows" = 1 ]; then
   # Windows' Store extensions decode on the GPU or CPU, without FFmpeg.
-  par check vp9-software 0 - -- --no-hw "$media/vp9_opus.webm"
-  par check av1-mediafoundation 1 - -- "$media/av1.mkv"
-  par check av1-mp4 1 - -- "$media/av1.mp4"
+  [ "$has_vp9" = 1 ] && par check vp9-software 0 - -- --no-hw "$media/vp9_opus.webm"
+  if [ "$has_av1_sw" = 1 ]; then
+    par check av1-mediafoundation 1 - -- "$media/av1.mkv"
+    par check av1-mp4 1 - -- "$media/av1.mp4"
+  fi
 fi
 par expect flac-mkv "track 1: audio flac .*selected=1" \
   "summary: state=ended .*audio_onset=" -- --volume 1 "$media/flac.mkv"
@@ -1305,10 +1294,12 @@ par expect flac-mp4 "track 1: audio flac .*selected=1" \
   "summary: state=ended .*audio_onset=" -- --volume 1 "$media/flac.mp4"
 par expect flac24-mp4 "track 1: audio flac .*selected=1" \
   "summary: state=ended .*audio_onset=" -- --volume 1 "$media/flac24.mp4"
-par expect ac3-mp4 "track 0: audio ac3 44100 Hz 1 ch " \
-  "summary: state=ended .*audio_onset=-?0\.0[0-9]+s" -- --volume 1 "$media/ac3_audio.mp4"
-par expect ac3-mkv "track 0: audio ac3 44100 Hz 1 ch " \
-  "summary: state=ended .*audio_onset=-?0\.0[0-9]+s" -- --volume 1 "$media/ac3_audio.mkv"
+if [ "$has_ac3" = 1 ]; then
+  par expect ac3-mp4 "track 0: audio ac3 44100 Hz 1 ch " \
+    "summary: state=ended .*audio_onset=-?0\.0[0-9]+s" -- --volume 1 "$media/ac3_audio.mp4"
+  par expect ac3-mkv "track 0: audio ac3 44100 Hz 1 ch " \
+    "summary: state=ended .*audio_onset=-?0\.0[0-9]+s" -- --volume 1 "$media/ac3_audio.mkv"
+fi
 # A/V sync: the tone plays at 1 s on the clock (audio_onset, from the
 # silent device with the volume up), so priming is trimmed, in both builds
 # (AudioToolbox decodes these without FFmpeg).
@@ -1332,9 +1323,11 @@ par check rotated       1 - -- "$media/rotated.mp4"
 # -display_rotation is counter-clockwise; the library reports clockwise.
 par expect rotation "track 0: video h264 1920x1080 rotation=270 " -- --seconds 1 "$media/rotated.mp4"
 par check audio-only    - - -- "$media/audio_only.mp3"
-for audio in mp3:audio_only.mp3 mp3-vbr:audio_vbr.mp3 flac:audio_only.flac \
-  pcm:audio_pcm.wav float:audio_float.wav adts:audio_only.aac \
-  opus:audio_opus.ogg vorbis:audio_vorbis.ogg ogg-flac:audio_flac.ogg; do
+audio_cases=(mp3:audio_only.mp3 mp3-vbr:audio_vbr.mp3 flac:audio_only.flac
+  pcm:audio_pcm.wav float:audio_float.wav adts:audio_only.aac
+  opus:audio_opus.ogg ogg-flac:audio_flac.ogg)
+[ "$has_ffmpeg" = 1 ] && audio_cases+=(vorbis:audio_vorbis.ogg)
+for audio in "${audio_cases[@]}"; do
   kind="${audio%%:*}" file="$media/${audio#*:}"
   par expect "audio-container-$kind" "track 0: audio .*selected=1" \
     "summary: state=ended .*audio_onset=" -- --volume 1 "$file"
@@ -1344,7 +1337,7 @@ for audio in mp3:audio_only.mp3 mp3-vbr:audio_vbr.mp3 flac:audio_only.flac \
 done
 # Only Windows' own decoders play WMV, and the hosted Windows Server opens
 # it but decodes nothing (NATIVE_WMV=0 there).
-if [ "$windows" = 1 ] && [ "${NATIVE_WMV:-1}" = 1 ]; then
+if [ "$has_wmv" = 1 ]; then
   par expect asf-wmv2 "track [0-9]+: video wmv2 .*selected=1" \
     "track [0-9]+: audio wmav2 .*selected=1" \
     "summary: state=ended .*rendered=[1-9][0-9]* .*audio_onset=" -- \
@@ -1354,7 +1347,7 @@ if [ "$windows" = 1 ] && [ "${NATIVE_WMV:-1}" = 1 ]; then
 fi
 # Native MPEG-2 availability varies. A missing system decoder is an
 # explicit skip; parse and FFmpeg playback remain covered on every host.
-if [ "${NO_FFMPEG:-0}" != 1 ] || [ "$(uname)" = Darwin ] || [ "${NATIVE_MPEG2:-0}" = 1 ]; then
+if [ "$has_mpeg2" = 1 ]; then
   for ps in mp3:mpeg2_mp3.mpg mp2:mpeg2_mp2.mpg ac3:mpeg2_ac3.vob; do
     name="${ps%%:*}" file="$media/${ps#*:}"
     par expect "mpegps-$name" "summary: state=ended .*rendered=[1-9][0-9]* .*audio_onset=" -- \
@@ -1364,7 +1357,9 @@ if [ "${NO_FFMPEG:-0}" != 1 ] || [ "$(uname)" = Darwin ] || [ "${NATIVE_MPEG2:-0
       --volume 1 --seek 3 --seek-after 1 "$file"
   done
 fi
-for legacy in h264:h264_mp3.avi mpeg4:mpeg4_pcm.avi; do
+legacy_avi=(h264:h264_mp3.avi)
+[ "$has_mpeg4" = 1 ] && legacy_avi+=(mpeg4:mpeg4_pcm.avi)
+for legacy in "${legacy_avi[@]}"; do
   name="${legacy%%:*}" file="$media/${legacy#*:}"
   par expect "avi-$name" "summary: state=ended .*rendered=[1-9][0-9]* .*audio_onset=" -- \
     --volume 1 "$file"
@@ -1377,12 +1372,12 @@ par expect flv-h264 "summary: state=ended .*rendered=[1-9][0-9]* .*audio_onset="
 par expect seek-flv-h264 "event: seek completed at 3\.000s" \
   "summary: state=ended .*rendered=[1-9][0-9]* .*seeks=1 " -- \
   --volume 1 --seek 3 --seek-after 1 "$media/h264_aac.flv"
-par check flv-hevc      1 - -- "$media/hevc_aac.flv"
+[ "$has_hevc" = 1 ] && par check flv-hevc 1 - -- "$media/hevc_aac.flv"
 par check video-only    1 - -- "$media/video_only.mp4"
 par expect video-short "summary: state=ended position=0\.100s .*rendered=3 dropped=0 .*backward_jumps=0 .* decoded=3 " -- \
   "$media/short_video.mp4"
 par check ts-offset     1 - -- "$media/offset.ts"
-par check ts-hevc10     1 - -- "$media/hevc10.ts"
+[ "$has_hevc" = 1 ] && par check ts-hevc10 1 - -- "$media/hevc10.ts"
 par check no-hw-cpu     0 - -- --no-hw --cpu "$media/h264_aac.mp4"
 # The video's frame rate and transfer function, for display mode
 # matching: the container's (MP4's sample durations, Matroska's
@@ -1392,53 +1387,43 @@ par expect frame-rate-mkv "summary: .* fps=23\.976 transfer=2$" -- --seconds 1 "
 par expect frame-rate-ts "summary: .* fps=23\.976 transfer=2$" -- --seconds 2 "$media/ntsc_film.ts"
 # Without FFmpeg the transfer of HDR10 that only its VUI tags comes from
 # the decoder: MediaCodec says it, VideoToolbox does not.
-[ "${NO_FFMPEG:-0}" = 1 ] ||
+[ "$has_ffmpeg" != 1 ] ||
   par expect frame-rate-hdr "summary: .* fps=30\.000 transfer=16$" -- --seconds 1 "$media/hdr_pq.mp4"
 # 8-bit frames from HDR are tone-mapped, by VideoToolbox and by swscale.
-par expect hdr-tonemap "center pixel: 1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9])$" -- --cpu --seconds 1 \
-  "$media/hdr_pq.mp4"
-par expect hdr-tonemap-sw "hw=0 " "center pixel: 1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9])$" -- --cpu \
-  --no-hw --seconds 1 "$media/hdr_pq.mp4"
+if [ "$has_hevc" = 1 ]; then
+  par expect hdr-tonemap "center pixel: 1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9])$" -- --cpu --seconds 1 \
+    "$media/hdr_pq.mp4"
+  par expect hdr-tonemap-sw "hw=0 " "center pixel: 1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9])$" -- --cpu \
+    --no-hw --seconds 1 "$media/hdr_pq.mp4"
+fi
 # Apple: VideoToolbox keeps HDR10 in 10-bit PQ buffers, even in software.
-# With FFmpeg and hardware disabled, CPU frames are tone-mapped into BGRA.
 if [ "$(uname)" = Darwin ]; then
-  native_hdr="native frame: x420 transfer=SMPTE_ST_2084_PQ$"
-  if [ "${NO_HW:-0}" = 1 ] && [ "${NO_FFMPEG:-0}" != 1 ]; then
-    native_hdr="native frame: BGRA transfer=none$"
-  fi
-  par expect native-hdr "$native_hdr" "frame_type=64 " -- --native --seconds 1 "$media/hdr_pq.mp4"
+  par expect native-hdr "native frame: x420 transfer=SMPTE_ST_2084_PQ$" "frame_type=64 " -- \
+    --native --seconds 1 "$media/hdr_pq.mp4"
 fi
 # Windows native HDR has a fixed, independently readable encoding even on
-# an SDR monitor. MF can upload software output; FFmpeg's software path
-# falls back to the accepted CPU type and tone maps it as before.
+# an SDR monitor. MF always uploads software output to D3D11 textures.
 if [ "$windows" = 1 ]; then
-  if [ "${NO_HW:-0}" != 1 ] || [ "${NO_FFMPEG:-0}" = 1 ]; then
+  if [ "$has_hevc" = 1 ]; then
     par expect d3d11-hdr-pq "frame_type=128 " \
       "native frame: R10G10B10A2 transfer=16 primaries=9 rgb10=" \
       "center pixel: 12[6-9],12[6-9],12[6-9]$" -- --d3d11-hdr --seconds 1.1 "$media/hdr_pq.mp4"
     par expect d3d11-hdr-hlg "frame_type=128 " \
       "native frame: R10G10B10A2 transfer=16 primaries=9 rgb10=" \
       "center pixel: 11[0-5],11[0-5],11[0-5]$" -- --d3d11-hdr --seconds 1.1 "$media/hdr_hlg.mp4"
+    par expect d3d11-hdr-sw "frame_type=128 " "hw=0 " \
+      "center pixel: 12[6-9],12[6-9],12[6-9]$" -- \
+      --no-hw --d3d11-hdr --seconds 1.1 "$media/hdr_pq.mp4"
   fi
-  sw_hdr_type=1
-  sw_hdr_gray="1(7[5-9]|8[0-9])"
-  sdr_type=16
-  if [ "${NO_FFMPEG:-0}" = 1 ]; then
-    sw_hdr_type=128
-    sw_hdr_gray="12[6-9]"
-  elif [ "${NO_HW:-0}" = 1 ]; then
-    sdr_type=1
-  fi
-  par expect d3d11-hdr-sw "frame_type=$sw_hdr_type " "hw=0 " \
-    "center pixel: $sw_hdr_gray,$sw_hdr_gray,$sw_hdr_gray$" -- \
-    --no-hw --d3d11-hdr --seconds 1.1 "$media/hdr_pq.mp4"
-  par expect d3d11-hdr-sdr "frame_type=$sdr_type " -- \
+  par expect d3d11-hdr-sdr "frame_type=16 " -- \
     --d3d11-hdr --seconds 1.1 "$media/h264_aac.mp4"
   par frames frame-d3d11-hdr-sdr "$media/h264_aac.mp4" 1 -- \
     --d3d11-hdr --seconds 1.1
-  par expect d3d11-sdr-compat "frame_type=$sdr_type " \
-    "center pixel: 1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9])$" -- \
-    --d3d11 --seconds 1.1 "$media/hdr_pq.mp4"
+  if [ "$has_hevc" = 1 ]; then
+    par expect d3d11-sdr-compat "frame_type=16 " \
+      "center pixel: 1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9]),1(7[5-9]|8[0-9])$" -- \
+      --d3d11 --seconds 1.1 "$media/hdr_pq.mp4"
+  fi
 fi
 # Frames by pixels, against FFmpeg's decode of the same pts: each frame
 # path (CVPixelBuffer BGRA on Apple, RGBA elsewhere; --cpu; software
@@ -1450,25 +1435,25 @@ fi
 par frames frame-flv "$media/h264_aac.flv" 1.5 3.5 -- --seconds 3.6
 par frames frame-avi "$media/h264_mp3.avi" 1.5 3.5 -- --seconds 3.6
 # Both native and FFmpeg software conversion preserve MPEG-2 chroma.
-if [ "${NO_FFMPEG:-0}" != 1 ] || [ "$(uname)" = Darwin ] || [ "${NATIVE_MPEG2:-0}" = 1 ]; then
+if [ "$has_mpeg2" = 1 ]; then
   par frames frame-mpegps "$media/mpeg2_mp2.mpg" 1.5 3.5 -- --seconds 3.6
 fi
 par frames frame-h264 "$media/h264_aac.mp4" 0.5 1.5 -- --seconds 1.6
 par frames frame-h264-cpu "$media/h264_aac.mp4" 1 -- --cpu --seconds 1.1
 par frames frame-h264-sw "$media/h264_aac.mp4" 1 -- --no-hw --cpu --seconds 1.1
-par frames frame-hevc10 "$media/hevc10.mp4" 1 -- --seconds 1.1
+[ "$has_hevc" = 1 ] && par frames frame-hevc10 "$media/hevc10.mp4" 1 -- --seconds 1.1
 par frames frame-rotated "$media/rotated.mp4" 1 -- --seconds 1.1
-par frames frame-hdr "$media/hdr_pq.mp4" 1 -- --seconds 1.1
+[ "$has_hevc" = 1 ] && par frames frame-hdr "$media/hdr_pq.mp4" 1 -- --seconds 1.1
 # Software HDR conversion must agree on colored pixels, too. These fail
 # when swscale converts directly into an 8-bit destination before mapping.
-if [ "${NO_FFMPEG:-0}" != 1 ]; then
+if [ "$has_ffmpeg" = 1 ]; then
   par frames frame-hdr-colors-sw "$media/hdr_pq_colors.mp4" 1 -- --no-hw --cpu --seconds 1.1
   par frames frame-hdr-highlights-sw "$media/hdr_pq_highlights.mp4" 1 -- --no-hw --cpu --seconds 1.1
   par frames frame-hlg-colors-sw "$media/hdr_hlg_colors.mp4" 1 -- --no-hw --cpu --seconds 1.1
 fi
 # VideoToolbox maps HLG darker than swscale (roadmap): elsewhere it
 # matches.
-[ "$(uname)" = Darwin ] || par frames frame-hlg "$media/hdr_hlg.mp4" 1 -- --seconds 1.1
+[ "$(uname)" = Darwin ] || [ "$has_hevc" != 1 ] || par frames frame-hlg "$media/hdr_hlg.mp4" 1 -- --seconds 1.1
 par frames frame-sd "$media/rendition_640x360.ts" 1 -- --seconds 1.1
 par frames frame-sd-sw "$media/rendition_640x360.ts" 1 -- --no-hw --cpu --seconds 1.1
 par frames frame-bt601 "$media/h264_bt601.mp4" 1 -- --seconds 1.1
@@ -1497,20 +1482,27 @@ fi
 self_test=1 par frames frame-check-self-test "$media/rotated.mp4" 1 -- --seconds 1.1
 # Reading hardware frames back into CPU memory costs ~50 ms a frame on macOS
 # (far more under TSan); a second of video covers the conversion.
-par expect rgba "frame_type=4 " "rendered=2[0-9] dropped=0 " -- --rgba --seconds 1 "$media/hevc10.mp4"
+[ "$has_hevc" != 1 ] ||
+  par expect rgba "frame_type=4 " "rendered=2[0-9] dropped=0 " -- --rgba --seconds 1 "$media/hevc10.mp4"
 par expect no-hw-rgba "frame_type=4 " "state=ended" -- --no-hw --rgba "$media/h264_aac.mp4"
 # Cadence: 30, 24 and 60 fps at 60 Hz with jittered vsync timestamps (callers
 # that only know when they woke up), and refresh rates other than 60 Hz.
+cadence_50hz_file="$media/hevc10.mp4"
+seek_backward_file="$media/hevc10.mp4"
+if [ "$has_hevc" != 1 ]; then
+  cadence_50hz_file="$media/h264_aac.mp4"
+  seek_backward_file="$media/h264_aac.mp4"
+fi
 par check cadence-30fps 1 - -- --vsync-jitter 4000 "$media/h264_aac.mp4"
-par check cadence-24fps 1 - -- --vsync-jitter 4000 "$media/hevc10.mp4"
+[ "$has_hevc" != 1 ] || par check cadence-24fps 1 - -- --vsync-jitter 4000 "$media/hevc10.mp4"
 par check cadence-60fps 1 - -- --vsync-jitter 4000 "$media/video_only.mp4"
-par check cadence-50hz  1 - -- --refresh 50 --vsync-jitter 1000 "$media/hevc10.mp4"
+par check cadence-50hz  1 - -- --refresh 50 --vsync-jitter 1000 "$cadence_50hz_file"
 par check cadence-144hz 1 - -- --refresh 144 --vsync-jitter 1000 "$media/video_only.mp4"
 par check seek-forward  1 7.500 -- --seek 7.5 --seek-after 2 "$media/h264_aac.mp4"
-par check seek-backward 1 1.000 -- --seek 1 --seek-after 5 "$media/hevc10.mp4"
+par check seek-backward 1 1.000 -- --seek 1 --seek-after 5 "$seek_backward_file"
 par check seek-near-end 1 11.900 -- --seek 11.9 --seek-after 1 "$media/h264_aac.mp4"
 par check seek-past-end 1 - -- --seek 30 --seek-after 1 "$media/offset.ts"
-par check seek-vp9      $vp9_hw 7.500 -- --seek 7.5 --seek-after 2 "$media/vp9_opus.webm"
+[ "$has_vp9" != 1 ] || par check seek-vp9 $vp9_hw 7.500 -- --seek 7.5 --seek-after 2 "$media/vp9_opus.webm"
 # Matroska seeks through the Cues, by bisecting on clusters without them,
 # and in clusters of unknown size.
 par check seek-mkv      1 7.500 -- --seek 7.5 --seek-after 2 "$media/h264_aac.mkv"
@@ -1523,7 +1515,7 @@ par check seek-mkv-unknown-sizes 1 7.500 -- --seek 7.5 --seek-after 2 "$media/mk
 # FFmpeg's, whose own seek lands on a packet, not a keyframe.
 par check seek-ts           1 18.867 -- --seek 7.5 --seek-after 2 "$media/offset.ts"
 par check seek-ts-backward  1 12.367 -- --seek 1 --seek-after 5 "$media/offset.ts"
-par check seek-ts-hevc10    1 7.442 -- --seek 6 --seek-after 2 "$media/hevc10.ts"
+[ "$has_hevc" != 1 ] || par check seek-ts-hevc10 1 7.442 -- --seek 6 --seek-after 2 "$media/hevc10.ts"
 # Into the second rendition.
 par check seek-ts-rendition 1 5.433 -- --seek 4 --seek-after 1 "$media/resolution_change.ts"
 # Timestamps that start over midway: the second run follows the first
@@ -1547,11 +1539,11 @@ if [ "$own_ts" = 1 ]; then
 fi
 # The own demuxer supplies AC-3 to FFmpeg or the system decoder. LATM
 # still needs FFmpeg's demuxer and decoder.
-if [ "$own_ts" = 1 ]; then
+if [ "$own_ts" = 1 ] && [ "$has_ac3" = 1 ]; then
   par expect ts-ac3 "<=0 the fallback opens it" "track 1: audio ac3 44100 Hz 1 ch " \
     "summary: state=ended position=4\.1[0-9]{2}s .*rendered=122 " -- "$media/ac3.ts"
 fi
-if [ "${NO_FFMPEG:-0}" != 1 ] && [ "$own_ts" = 1 ]; then
+if [ "$has_ffmpeg" = 1 ] && [ "$own_ts" = 1 ]; then
   par expect ts-fallback "mpegts: stream type 0x11 not supported; the fallback opens it" \
     "track 1: audio aac_latm " "summary: state=ended position=4\.(09[0-9]|1[0-9]{2})s .*rendered=122 .*glitches=0 " -- \
     "$media/latm.ts"
@@ -1614,7 +1606,7 @@ par audio audio-loop "$media/loop.mp4" --max-gap 1 -- --loop --seconds 8
 # FLAC).
 par audio audio-loop-mkv "$media/h264_aac.mkv" --max-gap 1 -- --loop --seconds 14
 par audio audio-loop-ts "$media/keyframes.ts" --max-gap 1 -- --loop --seconds 14
-par audio audio-loop-webm "$media/vp9_opus.webm" --max-gap 1 -- --loop --seconds 12
+[ "$has_vp9" != 1 ] || par audio audio-loop-webm "$media/vp9_opus.webm" --max-gap 1 -- --loop --seconds 12
 par audio audio-loop-mp3 "$media/audio_only.mp3" --max-gap 1 -- --loop --seconds 10
 par audio audio-loop-flac "$media/flac.mkv" --max-gap 1 -- --loop --seconds 7
 par audio audio-rate "$media/h264_aac.mp4" -- --seconds 4 --rate 1.5 --rate-after 1
@@ -1649,10 +1641,12 @@ par expect loop "summary: state=ready" "loops=2" "summary:.*backward_jumps=0 " "
 par expect loop-off "summary: state=ended position=3\.000s .*pulled=90 " "summary:.*backward_jumps=0 " \
   "summary:.*loops=0 " -- --loop --loop-off-after 2 --seconds 8 "$media/loop.mp4"
 # A second open on the same player, while playing and while still loading.
+reopen_loading_file="$media/hevc10.mp4"
+[ "$has_hevc" = 1 ] || reopen_loading_file="$media/h264_aac.mp4"
 par expect reopen "open -> " "<=0 event: state error" "video size 1280x720" "summary: state=ended position=8.000s" -- \
   --open-after 2 "$media/video_only.mp4" "$media/h264_aac.mp4"
 par expect reopen-loading "open -> " "<=0 event: state error" "summary: state=ended position=8.000s" -- \
-  --open-after 0 "$media/video_only.mp4" "$media/hevc10.mp4"
+  --open-after 0 "$media/video_only.mp4" "$reopen_loading_file"
 # A start position: a seek while loading. Nothing before it is shown or
 # heard; past the end it ends at once.
 par expect start "first frame: pts=5\.500s position=5\.5" "seek completed at 5\.500s" \
@@ -1683,11 +1677,13 @@ par expect next "the next item .* joins at (2999|3000) ms" "event: item changed,
   "<=0 event: state buffering" "<=1 event: state ended" \
   "summary: state=ended position=3\.000s .*rendered=180 dropped=0 glitches=0 backward_jumps=0 .*max_drift=1?[0-9]\.[0-9]ms " -- \
   --next "$media/loop.mp4" "$media/loop.mp4"
-par expect next-switch "the next item .* switches at the end: another video format" \
-  "event: item changed, gapless 0" "<=1 event: state ended" "<=0 event: state error" \
-  "summary: state=ended position=10\.000s .*glitches=0 backward_jumps=0 " -- \
-  --next "$media/hevc10.mp4" "$media/h264_aac.mp4"
-if [ "${NO_FFMPEG:-0}" != 1 ] && [ -z "${FFMPEG_ROOT:-}" ]; then
+if [ "$has_hevc" = 1 ]; then
+  par expect next-switch "the next item .* switches at the end: another video format" \
+    "event: item changed, gapless 0" "<=1 event: state ended" "<=0 event: state error" \
+    "summary: state=ended position=10\.000s .*glitches=0 backward_jumps=0 " -- \
+    --next "$media/hevc10.mp4" "$media/h264_aac.mp4"
+fi
+if [ "$has_ffmpeg" = 1 ] && [ -z "${FFMPEG_ROOT:-}" ]; then
   par expect next-audio-codec "event: item changed, gapless 0" \
     "decoder opened for pcm_mulaw" "summary: state=ended position=2\.000s" -- \
     --next "$media/mulaw.au" "$media/alaw.au"
@@ -1736,7 +1732,7 @@ for kind in mp4 fmp4; do
     "summary: state=ended position=8\.[0-9]{3}s .*audio_onset=" -- \
     --volume 1 --select audio:0@2 "$media/${kind}_default_audio.mp4"
 done
-if [ "${NO_FFMPEG:-0}" = 1 ]; then
+if [ "$has_ffmpeg" != 1 ]; then
   par expect mp4-unsupported-default-audio "track 0: audio .* lang=eng title= selected=1" \
     "track 1: audio ec-3 .* selected=0 default" "summary: state=ended .*audio_onset=" -- \
     --volume 1 "$media/mp4_unsupported_default_audio.mp4"
@@ -1836,12 +1832,6 @@ par expect audio-only-config "track 0: video .* selected=0" "select video 0 .*: 
 if [ "${NO_HW:-0}" != 1 ]; then
   hw_fail=2
   hw_fail_no_sw=2
-  if [ "${NO_FFMPEG:-0}" != 1 ]; then
-    [ "$(uname)" = Darwin ] && hw_fail=3
-    if [ "$(uname)" = Darwin ] || [ "$windows" = 1 ]; then
-      hw_fail_no_sw=3
-    fi
-  fi
   par expect decoder-first-frame-retry "failed before its first frame" \
     "<=0 event: state error" "summary: state=ended .* hw=1 .*backward_jumps=0 " -- \
     --fail-initial-hardware-video 1 "$media/h264_aac.mp4"
@@ -1941,14 +1931,14 @@ par expect background "show at " "summary: state=ended .*dropped=0 glitches=[0-3
   --hide-after 2 --hide-for 3 "$media/h264_aac.mp4"
 # A track whose tables cannot be real is skipped, not allocated
 # (FFmpeg-free MP4 parser).
-[ "${NO_FFMPEG:-0}" = 1 ] &&
+[ "$has_ffmpeg" != 1 ] &&
   par expect huge-sample-table "track 0: .* skipped" "summary: state=ended .*decoder=none " -- "$media/huge_stsz.mp4"
 # A sample larger than any real one is an error, not an allocation.
-[ "${NO_FFMPEG:-0}" = 1 ] &&
+[ "$has_ffmpeg" != 1 ] &&
   exits=1 par expect huge-sample "state=error" "error: sample at 0\.300 s .* too large" -- "$media/huge_sample.mp4"
 # Damaged Matroska (FFmpeg-free demuxer): sizes no file has are errors,
 # not allocations; noise past the last cluster and a cut file are errors.
-if [ "${NO_FFMPEG:-0}" = 1 ]; then
+if [ "$has_ffmpeg" != 1 ]; then
   exits=1 par expect mkv-huge-tracks "state=error" "error: element 1654AE6B too large" -- "$media/mkv_huge_tracks.mkv"
   exits=1 par expect mkv-huge-block "state=error" "error: block at 5\.[0-9]{3} s .* too large" -- \
     "$media/mkv_huge_block.mkv"
@@ -1970,7 +1960,7 @@ par check frag-scan-back   1 1.500 -- --seek 1.5 --seek-after 6 "$media/frag_sca
 par check frag-ismv-seek   1 4.400 -- --seek 4.4 --seek-after 1 "$media/frag_ismv.mp4"
 par expect frag-loop "summary: state=ready" "loops=2" "summary:.*backward_jumps=0 " "summary:.*glitches=[0-3] " \
   "<=0 event: state (ended|buffering)" -- --loop --seconds 25 "$media/frag.mp4"
-[ "${NO_FFMPEG:-0}" = 1 ] &&
+[ "$has_ffmpeg" != 1 ] &&
   exits=1 par expect frag-truncated "state=error" "error: input ended" -- "$media/frag_truncated.mp4"
 # Hidden until the end: the stream still ends, with or without audio.
 par expect background-end "<=0 show at" "summary: state=ended position=3\.[0-9]{3}s" -- \
@@ -1991,11 +1981,13 @@ if [ "${TSAN:-0}" = 1 ]; then
 fi
 par expect live-h264 "$live_ok" "^seekable=0$" "summary: state=ready .*rendered=360 dropped=0 ${tsan_glitches:-glitches=[0-3] }backward_jumps=0 .*stalls=0 $live_latency" -- \
   --live "$media/live_h264.mp4"
-par expect live-hevc "$live_ok" "summary: state=ready .*rendered=300 dropped=0 ${tsan_glitches:-glitches=[0-3] }backward_jumps=0 .*stalls=0 $live_latency" -- \
-  --live "$media/live_hevc.mp4"
+if [ "$has_hevc" = 1 ]; then
+  par expect live-hevc "$live_ok" "summary: state=ready .*rendered=300 dropped=0 ${tsan_glitches:-glitches=[0-3] }backward_jumps=0 .*stalls=0 $live_latency" -- \
+    --live "$media/live_hevc.mp4"
+fi
 # Windows' software HEVC decoder must finish the last complete picture
 # without a destructive drain, including after input pauses mid-GOP.
-if [ "$windows" = 1 ] && [ "${NO_FFMPEG:-0}" = 1 ]; then
+if [ "$windows" = 1 ] && [ "$has_hevc" = 1 ]; then
   par expect live-hevc-software "$live_ok" \
     "summary: state=ready .*hw=0 .*rendered=300 dropped=0 glitches=[0-3] backward_jumps=0 .*stalls=0" -- \
     --no-hw --live "$media/live_hevc.mp4"
@@ -2068,7 +2060,9 @@ par expect subtitle-mid-cue "select subtitle 2 at 9\.[0-9]{3}s: accepted" "subti
 # that contains it starts earlier.
 # Bitmap subtitles: pictures where they are on the 1920x1080 canvas, in
 # their colours (83% of each box is white), and gone when they end.
-for kind in pgs dvb vobsub; do
+bitmap_sub_kinds=(pgs)
+[ "$has_ffmpeg" = 1 ] && bitmap_sub_kinds+=(dvb vobsub)
+for kind in "${bitmap_sub_kinds[@]}"; do
   par expect "subtitle-$kind" "subtitle images: 1 \| 600x80 at 660,900 opaque=100% rgb=21[0-4],21[0-4],21[0-4]$" \
     "subtitle at 2\.[5-6][0-9]{2}s: \(none\)" "subtitle images: 1 \| 200x60 at 860,100 opaque=100% rgb=19[0-3]," \
     "summary: state=ended" -- "$media/sub_$kind.mkv"
@@ -2127,8 +2121,10 @@ par expect subtitle-file-missing "event: subtitle [0-9]+ failed" "event: subtitl
 par expect metadata "metadata: title=Lychee Test artist=Lychee Artist album=Lychee Album" "summary: state=ended" -- \
   "$media/meta.mp4"
 par expect artwork-id3-native "artwork: [0-9]+ bytes jpeg" "summary: state=ended" -- "$media/artwork.mp3"
-par expect artwork-id3 "metadata: title=Lychee Cover" "artwork: [0-9]+ bytes jpeg" "<=0 track 1" \
-  "summary: state=ended" -- "$media/artwork.mp3"
+if [ "$has_ffmpeg" = 1 ]; then
+  par expect artwork-id3 "metadata: title=Lychee Cover" "artwork: [0-9]+ bytes jpeg" "<=0 track 1" \
+    "summary: state=ended" -- "$media/artwork.mp3"
+fi
 par expect artwork-mp4 "artwork: [0-9]+ bytes png" "summary: state=ended" -- "$media/artwork.m4a"
 par expect no-artwork "<=0 artwork:" -- --seconds 1 "$media/meta.mp4"
 par expect stats "vbuf=[1-9]\.[0-9]{2}s abuf=[1-9]\.[0-9]{2}s vdec=([1-9][0-9]*\.[0-9]{2}|0\.[0-9][1-9]|0\.[1-9][0-9])ms" -- \
@@ -2277,7 +2273,7 @@ serve "${live_flv[@]}" --live-flv-drop-after 3 --live-flv-restart
 realtime=1 seq_ expect http-flv-live-restart "flv: reconnected" \
   "flv: timestamps jump from 6[0-9]{4} to 0 ms" "${live_flv_ok[@]}" -- "http://127.0.0.1:$port/live.flv"
 # Switch to a non-seekable WAV and keep reading it past the packet history.
-if [ "${NO_FFMPEG:-0}" = 1 ] && [ "$data_source" = 1 ]; then
+if [ "$has_ffmpeg" != 1 ] && [ "$data_source" = 1 ]; then
   serve --no-ranges
   seq_ expect http-no-ranges-separate-wav "^seekable=0$" \
     "track 2: audio pcm_s16le .* selected=1" \
@@ -2290,7 +2286,7 @@ fi
 # ignored, not reported, and playback goes on from where it was to the end.
 # (The FFmpeg-free source reads from the start and discards up to the
 # offset: a real seek.)
-if [ "${NO_FFMPEG:-0}" != 1 ]; then
+if [ "$has_ffmpeg" = 1 ]; then
   serve --no-ranges
   seq_ expect http-no-ranges "^seekable=0$" "seek ignored" "<=0 seek completed" "<=0 seek took" \
     "summary: state=ended .*backward_jumps=0 .*stalls=0" -- --seek 8 --seek-after 1 "$url"
@@ -2461,7 +2457,7 @@ if [ "$own_ts" = 1 ]; then
     "track 1: audio .* selected=1" "summary: state=ended position=12\.000s" -- \
     "${with_header[@]}" --select audio:1@3 "http://127.0.0.1:$port/hls_alt/master.m3u8"
 fi
-if [ "${NO_FFMPEG:-0}" != 1 ] && [ "$own_ts" = 1 ]; then
+if [ "$has_ffmpeg" = 1 ] && [ "$own_ts" = 1 ]; then
   seq_ expect http-headers-hls-fallback "hls: no HLS variant .*; the fallback opens it" \
     "summary: state=ended position=12\.000s" -- "${with_header[@]}" \
     "http://127.0.0.1:$port/hls_aes/ts_fallback.m3u8"
@@ -2484,7 +2480,7 @@ if [ "$own_ts" = 1 ]; then
   serve
 fi
 # A playlist the own demuxer refuses goes to FFmpeg's.
-if [ "${NO_FFMPEG:-0}" != 1 ] && [ "$own_ts" = 1 ]; then
+if [ "$has_ffmpeg" = 1 ] && [ "$own_ts" = 1 ]; then
   seq_ expect http-hls-fallback "hls: no HLS variant .*; the fallback opens it" "video size 1920x1080" \
     "summary: state=ended position=12\.000s" -- "http://127.0.0.1:$port/hls/vp9_master.m3u8"
   seq_ expect http-hls-subtitles-fallback "hls: no HLS variant .*; the fallback opens it" \
@@ -2506,13 +2502,9 @@ if [ "${NO_FFMPEG:-0}" != 1 ] && [ "$own_ts" = 1 ]; then
     "variant playing: 0 \(800000 bit/s\) at [2-4]\." "video size 640x360" \
     "summary: state=ended position=12\.000s .*backward_jumps=0 .* variant=800kbit/s" -- \
     --variant 0@2 "http://127.0.0.1:$port/hls/vp9_variants.m3u8"
-  # Where FFmpeg reads through DataSource, its AES-128 segments do too and
-  # are decrypted there, not by FFmpeg's crypto protocol.
-  decrypted=()
-  [ "$data_source" = 1 ] && decrypted=("decrypted an AES-128 segment")
   for v in ts fmp4; do
     seq_ expect "http-hls-aes-fallback-$v" "hls: no HLS variant .*; the fallback opens it" \
-      ${decrypted[@]+"${decrypted[@]}"} "summary: state=ended position=12\.000s" -- \
+      "summary: state=ended position=12\.000s" -- \
       "http://127.0.0.1:$port/hls_aes/${v}_fallback.m3u8"
   done
   seq_ frames http-hls-aes-fallback-frames "http://127.0.0.1:$port/hls_aes/ts_fallback.m3u8" \
@@ -2597,9 +2589,6 @@ if [ "$own_ts" = 1 ]; then
     fi
   done
   serve
-elif [ "${NO_FFMPEG:-0}" != 1 ]; then
-  seq_ expect http-hls-subtitles "track 0: subtitle webvtt lang=en " "summary: state=ended position=12\.000s" -- \
-    "http://127.0.0.1:$port/hls/subs_master.m3u8"
 fi
 # The other variants are video tracks, read once selected (TS, and fMP4
 # made Annex B: described by the master playlist, they have no avcC);

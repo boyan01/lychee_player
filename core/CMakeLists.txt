@@ -1,6 +1,16 @@
 cmake_minimum_required(VERSION 3.20)
 
-option(LYCHEE_WITH_FFMPEG "Build the FFmpeg demuxer and decoders" ON)
+# FFmpeg is only enabled and supported on Linux (non-Android); macOS, iOS,
+# Android, and Windows unconditionally use native decoders and internal demuxers.
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+  set(LYCHEE_WITH_FFMPEG ON)
+else()
+  set(LYCHEE_WITH_FFMPEG OFF)
+endif()
+if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+  set(LYCHEE_WITH_FFMPEG "${LYCHEE_WITH_FFMPEG}" PARENT_SCOPE)
+endif()
+
 # On in the builds of the core that ship (the Flutter plugins' and the
 # Android SDK's), as Flutter's plugin template does for plugin code.
 option(LYCHEE_WARNINGS_AS_ERRORS "Fail the core's build on a warning" OFF)
@@ -76,23 +86,8 @@ if(NOT ANDROID)
   list(APPEND LYCHEE_SOURCES src/base/crypto.cc)
 endif()
 
-if(LYCHEE_WITH_FFMPEG)
-  list(APPEND LYCHEE_SOURCES
-    src/backends/ffmpeg/ffmpeg_audio_decoder.cc
-    src/backends/ffmpeg/ffmpeg_common.cc
-    src/backends/ffmpeg/ffmpeg_demuxer.cc
-    src/backends/ffmpeg/ffmpeg_subtitle_decoder.cc
-    src/backends/ffmpeg/ffmpeg_video_decoder.cc
-  )
-endif()
-
-if(ANDROID AND LYCHEE_WITH_FFMPEG)
-  list(APPEND LYCHEE_SOURCES src/backends/ffmpeg/cleartext_redirect.cc)
-endif()
-
 if(ANDROID)
   list(APPEND LYCHEE_SOURCES
-    src/backends/android/ffmpeg_extension.cc
     src/backends/android/aes.cc
     src/backends/android/subtitle_image.cc
     src/backends/android/text_encoding.cc
@@ -100,14 +95,14 @@ if(ANDROID)
     src/backends/android/content_data_source.cc
     src/backends/android/http_data_source.cc
     src/backends/android/jvm.cc
+    src/backends/android/media_codec_audio_decoder.cc
     src/backends/android/media_codec_video_decoder.cc
     src/backends/android/surface_frame_reader.cc
     # Its SPS parser finds size changes for MediaCodec.
     src/assembly/data_source_factory.cc
     src/media/elementary_stream.cc
     src/media/data_source.cc
-    # MP4, MPEG-TS, HLS and Matroska from files and http(s). With FFmpeg
-    # only MPEG-TS and HLS go to these (assembly/factory.cc), as on Apple.
+    # DASH, HLS, MPEG-TS, Matroska and MP4 from files, content:// and http(s).
     src/backends/dash/dash_demuxer.cc
     src/backends/dash/mpd.cc
     src/backends/dash/xml.cc
@@ -121,19 +116,9 @@ if(ANDROID)
     src/backends/mp4/mp4_subtitle.cc
     src/assembly/probing_demuxer.cc
   )
-  if(NOT LYCHEE_WITH_FFMPEG)
-    # Without FFmpeg: H.264, HEVC, VP8, VP9 and AV1 through MediaCodec
-    # (software codecs as the fallback), AAC, MP3, Opus, FLAC and ALAC
-    # through MediaCodec with our own channel mix and resampler, text
-    # subtitles.
-    list(APPEND LYCHEE_SOURCES
-      src/backends/android/media_codec_audio_decoder.cc
-    )
-  endif()
 endif()
 
 if(WIN32)
-  # Media Foundation decodes H.264 and HEVC in both builds, ahead of FFmpeg.
   list(APPEND LYCHEE_SOURCES
     src/backends/media_foundation/mf_common.cc
     src/backends/media_foundation/mf_video_decoder.cc
@@ -144,12 +129,10 @@ if(WIN32)
     src/backends/windows/d3d11_video_processor.cc
     src/backends/windows/http_data_source.cc
     src/backends/windows/wasapi_sink.cc
-    # Files and http(s) (WinHTTP) for both demuxers.
+    # Files and http(s) (WinHTTP).
     src/assembly/data_source_factory.cc
     src/media/data_source.cc
-    # MP4, Matroska/WebM, MPEG-TS and HLS from files and http(s). With
-    # FFmpeg only MPEG-TS and HLS go to these (assembly/factory.cc), FFmpeg
-    # the rest.
+    # DASH, HLS, MPEG-TS, Matroska/WebM and MP4 from files and http(s).
     src/backends/dash/dash_demuxer.cc
     src/backends/dash/mpd.cc
     src/backends/dash/xml.cc
@@ -167,38 +150,40 @@ if(WIN32)
 endif()
 
 if(UNIX AND NOT APPLE AND NOT ANDROID)
+  # MPEG-TS and HLS through the own demuxers (assembly/factory.cc), which
+  # read http(s) through FFmpeg's protocols; FFmpeg the rest (MP4 and
+  # Matroska are only linked: ProbingDemuxer names them).
   list(APPEND LYCHEE_SOURCES
+    src/assembly/data_source_factory.cc
+    src/assembly/probing_demuxer.cc
+    src/backends/dash/dash_demuxer.cc
+    src/backends/dash/mpd.cc
+    src/backends/dash/xml.cc
+    src/backends/ffmpeg/ffmpeg_audio_decoder.cc
+    src/backends/ffmpeg/ffmpeg_common.cc
+    src/backends/ffmpeg/ffmpeg_data_source.cc
+    src/backends/ffmpeg/ffmpeg_demuxer.cc
+    src/backends/ffmpeg/ffmpeg_subtitle_decoder.cc
+    src/backends/ffmpeg/ffmpeg_video_decoder.cc
+    src/backends/hls/hls_demuxer.cc
+    src/backends/hls/hls_playlist.cc
     src/backends/iconv/text_encoding.cc
-    src/backends/linux/subtitle_image.cc
     src/backends/linux/pulse_audio_sink.cc
+    src/backends/linux/subtitle_image.cc
+    src/backends/matroska/matroska_demuxer.cc
+    src/backends/mp2t/ts_demuxer.cc
+    src/backends/mp2t/ts_parser.cc
+    src/backends/mp2t/ts_reader.cc
+    src/backends/mp4/mp4_demuxer.cc
+    src/backends/mp4/mp4_subtitle.cc
+    src/media/data_source.cc
+    src/media/elementary_stream.cc
   )
-  if(LYCHEE_WITH_FFMPEG)
-    # MPEG-TS and HLS through the own demuxers (assembly/factory.cc), which
-    # read http(s) through FFmpeg's protocols; FFmpeg the rest (MP4 and
-    # Matroska are only linked: ProbingDemuxer names them).
-    list(APPEND LYCHEE_SOURCES
-      src/assembly/data_source_factory.cc
-      src/assembly/probing_demuxer.cc
-      src/backends/ffmpeg/ffmpeg_data_source.cc
-      src/backends/dash/dash_demuxer.cc
-      src/backends/dash/mpd.cc
-      src/backends/dash/xml.cc
-      src/backends/hls/hls_demuxer.cc
-      src/backends/hls/hls_playlist.cc
-      src/backends/matroska/matroska_demuxer.cc
-      src/media/elementary_stream.cc
-      src/backends/mp2t/ts_demuxer.cc
-      src/backends/mp2t/ts_parser.cc
-      src/backends/mp2t/ts_reader.cc
-      src/backends/mp4/mp4_demuxer.cc
-      src/backends/mp4/mp4_subtitle.cc
-      src/media/data_source.cc
-    )
-  endif()
 endif()
 
 if(APPLE)
   list(APPEND LYCHEE_SOURCES
+    src/backends/apple/at_audio_decoder.cc
     src/backends/apple/subtitle_image.cc
     src/backends/iconv/text_encoding.cc
     src/backends/apple/apple_frame_converter.cc
@@ -206,12 +191,11 @@ if(APPLE)
     src/backends/apple/http_data_source.mm
     src/backends/apple/pixel_buffer.cc
     src/backends/apple/vt_video_decoder.cc
-    # Files and http(s) for both demuxers.
+    # Files and http(s).
     src/assembly/data_source_factory.cc
     src/media/data_source.cc
-    # MP4 (also fragmented), MPEG-TS and HLS from files and http(s), and
-    # Matroska and WebM. With FFmpeg only MPEG-TS and HLS (with fMP4
-    # segments) go to these (assembly/factory.cc), FFmpeg the rest.
+    # DASH, HLS, MPEG-TS, Matroska/WebM and MP4 (also fragmented) from
+    # files and http(s).
     src/backends/dash/dash_demuxer.cc
     src/backends/dash/mpd.cc
     src/backends/dash/xml.cc
@@ -226,21 +210,14 @@ if(APPLE)
     src/backends/mp4/mp4_subtitle.cc
     src/assembly/probing_demuxer.cc
   )
-  if(NOT LYCHEE_WITH_FFMPEG)
-    # Without FFmpeg: AAC, ALAC, Opus, FLAC and MP3 through AudioToolbox;
-    # tx3g and text subtitles.
-    list(APPEND LYCHEE_SOURCES
-      src/backends/apple/at_audio_decoder.cc
-    )
-  endif()
   if(IOS)
     list(APPEND LYCHEE_SOURCES src/backends/apple/audio_session.mm)
   endif()
 endif()
 
 # Audio container parsing is independent of platform decoding and remains
-# available to parser tests in FFmpeg builds too.
-if(APPLE OR WIN32 OR ANDROID OR LYCHEE_WITH_FFMPEG)
+# available to parser tests in Linux FFmpeg builds too.
+if(APPLE OR WIN32 OR ANDROID OR (UNIX AND NOT APPLE AND NOT ANDROID))
   list(APPEND LYCHEE_SOURCES
     src/backends/audio/mp3_demuxer.cc
     src/backends/audio/flac_demuxer.cc
@@ -254,10 +231,6 @@ if(APPLE OR WIN32 OR ANDROID OR LYCHEE_WITH_FFMPEG)
 endif()
 
 add_library(lychee ${LYCHEE_SOURCES})
-if(ANDROID)
-  include(cmake/ffmpeg_extension.cmake)
-  lychee_extension_fingerprint(lychee)
-endif()
 target_compile_features(lychee PUBLIC cxx_std_20)
 target_include_directories(lychee
   PUBLIC include
@@ -281,43 +254,6 @@ if(LYCHEE_WARNINGS_AS_ERRORS)
 endif()
 if(BUILD_SHARED_LIBS)
   target_compile_definitions(lychee PUBLIC LYCHEE_SHARED=1)
-endif()
-
-# A prebuilt FFmpeg (tool/build_ffmpeg.sh output: include/ and lib/), or
-# the system's through pkg-config.
-set(LYCHEE_FFMPEG_ROOT "" CACHE PATH "Prebuilt FFmpeg to use instead of pkg-config")
-
-if(LYCHEE_WITH_FFMPEG)
-  if(LYCHEE_FFMPEG_ROOT)
-    add_library(lychee_ffmpeg INTERFACE)
-    # SYSTEM: FFmpeg's headers are not held to the project's warnings.
-    target_include_directories(lychee_ffmpeg SYSTEM INTERFACE
-      "${LYCHEE_FFMPEG_ROOT}/include")
-    # find_library() keeps what it found in the cache: after a change of
-    # root it would link the old root's libraries with the new headers.
-    if(NOT LYCHEE_FFMPEG_ROOT STREQUAL "${LYCHEE_FFMPEG_FOUND_ROOT}")
-      foreach(lib avformat avcodec swresample swscale avutil)
-        unset(LYCHEE_FFMPEG_${lib} CACHE)
-      endforeach()
-      set(LYCHEE_FFMPEG_FOUND_ROOT "${LYCHEE_FFMPEG_ROOT}" CACHE INTERNAL "")
-    endif()
-    foreach(lib avformat avcodec swresample swscale avutil)
-      find_library(LYCHEE_FFMPEG_${lib} ${lib} PATHS "${LYCHEE_FFMPEG_ROOT}/lib"
-        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
-      # IMPORTED, so the Android Gradle plugin packages the libraries.
-      add_library(lychee_ffmpeg_${lib} SHARED IMPORTED)
-      set_target_properties(lychee_ffmpeg_${lib} PROPERTIES
-        IMPORTED_LOCATION "${LYCHEE_FFMPEG_${lib}}")
-      target_link_libraries(lychee_ffmpeg INTERFACE lychee_ffmpeg_${lib})
-    endforeach()
-    target_link_libraries(lychee PRIVATE lychee_ffmpeg)
-  else()
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
-      libavformat libavcodec libavutil libswresample libswscale)
-    target_link_libraries(lychee PRIVATE PkgConfig::FFMPEG)
-  endif()
-  target_compile_definitions(lychee PRIVATE LYCHEE_WITH_FFMPEG=1)
 endif()
 
 if(APPLE)
@@ -356,22 +292,8 @@ if(WIN32)
   # std::min and numeric_limits::max in the files that include it.
   target_compile_definitions(lychee PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   if(MSVC)
-    # Sources and FFmpeg's headers are UTF-8, not the system code page.
+    # Sources are UTF-8, not the system code page.
     target_compile_options(lychee PRIVATE /utf-8)
-  endif()
-  if(LYCHEE_WITH_FFMPEG AND LYCHEE_FFMPEG_ROOT)
-    # On Windows find_library finds the import libraries (avcodec.lib); a
-    # SHARED IMPORTED target links its IMPORTED_IMPLIB and locates the DLL
-    # (bin/avcodec-63.dll) through IMPORTED_LOCATION.
-    foreach(lib avformat avcodec swresample swscale avutil)
-      file(GLOB _lychee_dll "${LYCHEE_FFMPEG_ROOT}/bin/${lib}-*.dll")
-      set_target_properties(lychee_ffmpeg_${lib} PROPERTIES
-        IMPORTED_IMPLIB "${LYCHEE_FFMPEG_${lib}}")
-      if(_lychee_dll)
-        set_target_properties(lychee_ffmpeg_${lib} PROPERTIES
-          IMPORTED_LOCATION "${_lychee_dll}")
-      endif()
-    endforeach()
   endif()
 endif()
 
@@ -381,6 +303,38 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
   target_link_libraries(lychee PRIVATE PNG::PNG)
   pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
   target_link_libraries(lychee PRIVATE PkgConfig::PULSE)
+
+  # A prebuilt FFmpeg (tool/build_ffmpeg.sh output: include/ and lib/), or
+  # the system's through pkg-config.
+  set(LYCHEE_FFMPEG_ROOT "" CACHE PATH "Prebuilt FFmpeg to use instead of pkg-config")
+  if(LYCHEE_FFMPEG_ROOT)
+    add_library(lychee_ffmpeg INTERFACE)
+    # SYSTEM: FFmpeg's headers are not held to the project's warnings.
+    target_include_directories(lychee_ffmpeg SYSTEM INTERFACE
+      "${LYCHEE_FFMPEG_ROOT}/include")
+    # find_library() keeps what it found in the cache: after a change of
+    # root it would link the old root's libraries with the new headers.
+    if(NOT LYCHEE_FFMPEG_ROOT STREQUAL "${LYCHEE_FFMPEG_FOUND_ROOT}")
+      foreach(lib avformat avcodec swresample swscale avutil)
+        unset(LYCHEE_FFMPEG_${lib} CACHE)
+      endforeach()
+      set(LYCHEE_FFMPEG_FOUND_ROOT "${LYCHEE_FFMPEG_ROOT}" CACHE INTERNAL "")
+    endif()
+    foreach(lib avformat avcodec swresample swscale avutil)
+      find_library(LYCHEE_FFMPEG_${lib} ${lib} PATHS "${LYCHEE_FFMPEG_ROOT}/lib"
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+      add_library(lychee_ffmpeg_${lib} SHARED IMPORTED)
+      set_target_properties(lychee_ffmpeg_${lib} PROPERTIES
+        IMPORTED_LOCATION "${LYCHEE_FFMPEG_${lib}}")
+      target_link_libraries(lychee_ffmpeg INTERFACE lychee_ffmpeg_${lib})
+    endforeach()
+    target_link_libraries(lychee PRIVATE lychee_ffmpeg)
+  else()
+    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+      libavformat libavcodec libavutil libswresample libswscale)
+    target_link_libraries(lychee PRIVATE PkgConfig::FFMPEG)
+  endif()
+  target_compile_definitions(lychee PRIVATE LYCHEE_WITH_FFMPEG=1)
 endif()
 
 find_package(Threads REQUIRED)

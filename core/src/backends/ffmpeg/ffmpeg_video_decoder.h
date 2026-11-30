@@ -18,18 +18,13 @@ struct SwsContext;
 
 namespace lychee {
 
-#if defined(_WIN32)
-class D3D11VideoProcessor;
-#endif
-
-// Software decoding, or hardware decoding through FFmpeg's hwaccel
-// (VideoToolbox on Apple platforms, D3D11VA on Windows, VAAPI on Linux).
-// Frames FFmpeg cannot hand over as they are become CPU frames, RGBA if
-// |accepted_storage| takes RGBA but not BGRA.
+// Software decoding, or hardware decoding through FFmpeg's VAAPI hwaccel on
+// Linux. Frames FFmpeg cannot hand over as they are become CPU frames, RGBA
+// if |accepted_storage| takes RGBA but not BGRA.
 //
-// Hardware decoding runs on |device| when it names one: the IDXGIAdapter on
-// Windows, the DRM render node on Linux. Frames become kD3D11Texture or
-// kDmabuf only then, since only then are they on the caller's GPU.
+// Hardware decoding runs on |device| when it names a DRM render node on
+// Linux. Frames become kDmabuf only then, since only then are they on the
+// caller's GPU.
 class FFmpegVideoDecoder : public VideoDecoder {
  public:
   FFmpegVideoDecoder(bool hardware,
@@ -56,16 +51,13 @@ class FFmpegVideoDecoder : public VideoDecoder {
   AVFrame* Download(const AVFrame* frame);
 
   const bool hardware_;
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
-  // Whether the caller takes the GPU frames of Windows and Linux.
+#if defined(__linux__) && !defined(__ANDROID__)
+  // Whether the caller takes Linux DRM dmabuf frames.
   const uint32_t accepted_storage_;
 #endif
   const VideoFrameStorage cpu_storage_;
   const VideoDevice device_;
-#if defined(_WIN32)
-  std::unique_ptr<D3D11VideoProcessor> d3d11_processor_;
-  bool logged_d3d11_fallback_ = false;
-#elif defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__)
   bool logged_dmabuf_fallback_ = false;
 #endif
   AVHWDeviceType hw_device_type_ = AV_HWDEVICE_TYPE_NONE;

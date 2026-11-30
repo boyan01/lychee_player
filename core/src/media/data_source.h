@@ -13,9 +13,7 @@
 
 namespace lychee {
 
-// Random access bytes of a file or URL: what Mp4Demuxer parses, and what
-// FFmpeg reads on Apple platforms and Android (ffmpeg_demuxer.cc), so both
-// builds share one http client.
+// Random access bytes of a file or URL: what the internal demuxers read.
 class DataSource {
  public:
   virtual ~DataSource() = default;
@@ -35,12 +33,6 @@ class DataSource {
   // The URL after redirects, known once a Read() returned; empty if there
   // were none.
   virtual std::string url() const { return ""; }
-
-  // Whether the last Read() failed because the platform refuses the URL
-  // as it is: cleartext http under App Transport Security, or Android's
-  // network security config, in an app without an exception. A client
-  // of its own (FFmpeg's) may still read it.
-  virtual bool cleartext_refused() const { return false; }
 
   // Thread-safe. Makes the current and later Read() calls return -1 until
   // ClearInterrupt().
@@ -99,8 +91,7 @@ std::unique_ptr<DataSource> OpenFileDataSource(const std::string& path,
 // an Android content provider only the network and that provider, and no media
 // reaches a Windows UNC path (//host/share) on a host other than its
 // own, which Windows would log in to with the user's credentials. The
-// caller's own URLs are not references. Inline, as the Android FFmpeg
-// extension compiles no data_source.cc.
+// caller's own URLs are not references.
 inline bool MayOpenReference(const std::string& base, const std::string& url) {
   const auto http = [](std::string_view value) {
     return value.starts_with("http://") || value.starts_with("https://");

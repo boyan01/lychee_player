@@ -1,5 +1,5 @@
 # Publishes the tag vVERSION that release.yml pushed: the drafted GitHub
-# release, the package on pub.dev, then both Android AARs on Maven Central.
+# release, the package on pub.dev, then the Android AAR on Maven Central.
 # pub.dev accepts its OIDC token only
 # from a workflow a tag push started, from the environment pub.dev (the
 # package's Admin page names both).

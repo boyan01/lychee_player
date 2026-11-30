@@ -31,9 +31,6 @@ add_executable(lychee_unittests
   video_renderer_algorithm_test.cc
   vsync_estimator_test.cc
 )
-# The FFmpeg-free Matroska demuxer and text subtitle decoder are built into
-# the library only without FFmpeg; the tests compile them where it lacks
-# them, so the FFmpeg builds (CI) run their tests too.
 get_target_property(_lychee_sources lychee SOURCES)
 set(_lychee_test_sources)
 foreach(_source src/backends/matroska/matroska_demuxer.cc
@@ -42,21 +39,8 @@ foreach(_source src/backends/matroska/matroska_demuxer.cc
     list(APPEND _lychee_test_sources ../${_source})
   endif()
 endforeach()
-# The demuxer needs OpenDataSource(), which uses fseeko (not on Windows)
-# and on Apple the NSURLSession client.
 if(NOT WIN32)
   target_sources(lychee_unittests PRIVATE matroska_demuxer_test.cc)
-  if(NOT src/media/data_source.cc IN_LIST _lychee_sources)
-    list(APPEND _lychee_test_sources
-      ../src/assembly/data_source_factory.cc
-      ../src/media/data_source.cc)
-    if(APPLE)
-      list(APPEND _lychee_test_sources ../src/backends/apple/http_data_source.mm)
-      set_source_files_properties(../src/backends/apple/http_data_source.mm
-        PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-      target_link_libraries(lychee_unittests PRIVATE "-framework Foundation")
-    endif()
-  endif()
 else()
   list(REMOVE_ITEM _lychee_test_sources ../src/backends/matroska/matroska_demuxer.cc)
 endif()
@@ -65,15 +49,8 @@ if(WIN32)
   target_sources(lychee_unittests PRIVATE d3d11_video_processor_test.cc)
 endif()
 
-if(ANDROID AND NOT LYCHEE_WITH_FFMPEG)
-  target_sources(lychee_unittests PRIVATE media_codec_audio_decoder_test.cc)
-endif()
 if(ANDROID)
-  target_sources(lychee_unittests PRIVATE ffmpeg_extension_test.cc)
-  add_library(lychee_ffmpeg_mismatch SHARED ffmpeg_extension_mismatch.cc)
-  target_include_directories(lychee_ffmpeg_mismatch PRIVATE ../src)
-  target_compile_features(lychee_ffmpeg_mismatch PRIVATE cxx_std_20)
-  add_dependencies(lychee_unittests lychee_ffmpeg_mismatch)
+  target_sources(lychee_unittests PRIVATE media_codec_audio_decoder_test.cc)
 
   # Inject unavailable input buffers without changing the shipped decoder.
   add_executable(lychee_android_thumbnail_test android_thumbnail_test.cc)
@@ -94,13 +71,12 @@ endif()
 add_test(NAME lychee_unittests COMMAND lychee_unittests)
 
 # The standalone audio parsers use only DataSource and portable configs.
-if(APPLE OR WIN32 OR ANDROID OR LYCHEE_WITH_FFMPEG)
+if(APPLE OR WIN32 OR ANDROID OR (UNIX AND NOT APPLE AND NOT ANDROID AND LYCHEE_WITH_FFMPEG))
   target_sources(lychee_unittests PRIVATE audio_demuxer_test.cc legacy_demuxer_test.cc)
 endif()
 
-# The own DASH, HLS and MP4 demuxers: in every build but Linux without
-# FFmpeg (core/CMakeLists.txt).
-if(APPLE OR WIN32 OR ANDROID OR LYCHEE_WITH_FFMPEG)
+# The own DASH, HLS and MP4 demuxers.
+if(APPLE OR WIN32 OR ANDROID OR (UNIX AND NOT APPLE AND NOT ANDROID AND LYCHEE_WITH_FFMPEG))
   target_sources(lychee_unittests PRIVATE dash_test.cc hls_playlist_test.cc mp4_demuxer_test.cc mp4_subtitle_test.cc)
 endif()
 if(APPLE)
@@ -122,9 +98,4 @@ if(NOT MSVC)
   set_target_properties(lychee_c_header PROPERTIES
     C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   target_compile_options(lychee_c_header PRIVATE -Wpedantic)
-endif()
-
-# Linux's shared HLS reader also uses the TTML/PNG normalization path.
-if(UNIX AND NOT APPLE AND NOT ANDROID AND LYCHEE_WITH_FFMPEG)
-  target_sources(lychee_unittests PRIVATE mp4_subtitle_test.cc)
 endif()

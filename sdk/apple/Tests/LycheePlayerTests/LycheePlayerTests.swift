@@ -11,14 +11,6 @@ final class LycheePlayerTests: XCTestCase {
     try XCTSkipUnless(FileManager.default.fileExists(atPath: url), "run tool/regression.sh first")
   }
 
-  // `swift test --traits NoFFmpeg` runs the core without FFmpeg, which has
-  // reads no bare MP3 files.
-  private func skipWithoutFFmpeg(_ what: String) throws {
-    #if NoFFmpeg
-    throw XCTSkip("\(what) needs the FFmpeg core")
-    #endif
-  }
-
   func testPlaysThroughFrameDriver() throws {
     let player = LycheePlayer()
     player.volume = 0
@@ -435,7 +427,6 @@ final class LycheePlayerTests: XCTestCase {
   // Opening media without video on the same player takes the last frame
   // off the screen: no new frame would replace it.
   func testViewClearsFrameForMediaWithoutVideo() throws {
-    try skipWithoutFFmpeg("MP3")
     let player = LycheePlayer()
     player.volume = 0
     let view = LycheePlayerView(frame: CGRect(x: 0, y: 0, width: 480, height: 270))
@@ -472,7 +463,6 @@ final class LycheePlayerTests: XCTestCase {
   // A player prepared before it is attached sends no new media event, so
   // replacing the view's player must clear the old picture immediately.
   func testViewClearsFrameWhenReplacedWithReadyAudioPlayer() throws {
-    try skipWithoutFFmpeg("MP3")
     let player = LycheePlayer()
     player.volume = 0
     let view = LycheePlayerView(frame: CGRect(x: 0, y: 0, width: 480, height: 270))
@@ -537,7 +527,6 @@ final class LycheePlayerTests: XCTestCase {
   // The native decoder must distinguish absent source fields from its own
   // guesses. Partial source tags must survive while only absent fields default.
   func testNativeSourceColorDefaultsAndPartialTags() throws {
-    #if NoFFmpeg
     let cases: [(String, CFString, CFString, CFString)] = [
       ("h264_aac.mp4", kCVImageBufferColorPrimaries_ITU_R_709_2,
        kCVImageBufferTransferFunction_ITU_R_709_2, kCVImageBufferYCbCrMatrix_ITU_R_709_2),
@@ -575,8 +564,5 @@ final class LycheePlayerTests: XCTestCase {
       XCTAssertEqual(CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nil) as? String,
                      matrix as String, file)
     }
-    #else
-    throw XCTSkip("tests the FFmpeg-free native decoder's source metadata")
-    #endif
   }
 }

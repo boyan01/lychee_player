@@ -4,58 +4,46 @@
 
 #include "base/time.h"
 #include "media/cpu_frame_converter.h"
-#if defined(__ANDROID__) && !defined(LYCHEE_WITH_FFMPEG)
-#include "media/ffmpeg_extension.h"
-#endif
 #include "media/merging_demuxer.h"
 #include "media/null_audio_sink.h"
 #include "media/pcm_audio_decoder.h"
-
-#if defined(LYCHEE_WITH_FFMPEG)
-#include "backends/ffmpeg/ffmpeg_audio_decoder.h"
-#include "backends/ffmpeg/ffmpeg_common.h"
-#include "backends/ffmpeg/ffmpeg_demuxer.h"
-#include "backends/ffmpeg/ffmpeg_subtitle_decoder.h"
-#include "backends/ffmpeg/ffmpeg_video_decoder.h"
-#endif
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 
 #include "backends/apple/apple_frame_converter.h"
+#include "backends/apple/at_audio_decoder.h"
 #include "backends/apple/core_audio_sink.h"
 #include "backends/apple/vt_video_decoder.h"
-#include "media/probing_demuxer.h"
-#if !defined(LYCHEE_WITH_FFMPEG)
-#include "backends/apple/at_audio_decoder.h"
 #include "media/pgs_subtitle_decoder.h"
+#include "media/probing_demuxer.h"
 #include "media/text_subtitle_decoder.h"
-#endif
 #elif defined(__ANDROID__)
 #include <android/native_window.h>
 
 #include "backends/android/aaudio_sink.h"
-#include "backends/android/media_codec_video_decoder.h"
-#include "media/probing_demuxer.h"
-#if !defined(LYCHEE_WITH_FFMPEG)
 #include "backends/android/media_codec_audio_decoder.h"
+#include "backends/android/media_codec_video_decoder.h"
 #include "media/pgs_subtitle_decoder.h"
+#include "media/probing_demuxer.h"
 #include "media/text_subtitle_decoder.h"
-#endif
 #elif defined(_WIN32)
 #include <unknwn.h>
 
 #include "backends/media_foundation/mf_audio_decoder.h"
 #include "backends/media_foundation/mf_video_decoder.h"
 #include "backends/windows/wasapi_sink.h"
-#include "media/probing_demuxer.h"
-#if !defined(LYCHEE_WITH_FFMPEG)
 #include "media/pgs_subtitle_decoder.h"
+#include "media/probing_demuxer.h"
 #include "media/text_subtitle_decoder.h"
-#endif
 #elif defined(__linux__)
 #include "backends/linux/pulse_audio_sink.h"
 #if defined(LYCHEE_WITH_FFMPEG)
+#include "backends/ffmpeg/ffmpeg_audio_decoder.h"
+#include "backends/ffmpeg/ffmpeg_common.h"
+#include "backends/ffmpeg/ffmpeg_demuxer.h"
+#include "backends/ffmpeg/ffmpeg_subtitle_decoder.h"
+#include "backends/ffmpeg/ffmpeg_video_decoder.h"
 #include "media/probing_demuxer.h"
 #endif
 #endif
@@ -66,61 +54,24 @@ namespace {
 
 std::atomic<bool> g_null_audio_for_testing{false};
 
-#if defined(_WIN32)
-// Optional FFmpeg builds retain their decoders for FFmpeg-demuxed
-// streams. Native AVI/PS configs have no private backend type; ASF
-// carries the original system media type.
-#if defined(LYCHEE_WITH_FFMPEG)
-constexpr bool kNativeOnly = true;
-#else
-constexpr bool kNativeOnly = false;
-#endif
-#endif
-
-}  // namespace
-
-namespace {
-
 std::unique_ptr<Demuxer> CreateInputDemuxer(const std::string& headers) {
-#if defined(LYCHEE_WITH_FFMPEG) && \
-    (defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__))
+#if defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__)
+  return std::make_unique<ProbingDemuxer>(nullptr, headers);
+#elif defined(__linux__) && defined(LYCHEE_WITH_FFMPEG)
   // DASH always goes to the own demuxer (DashDemuxer): FFmpeg's dashdec
   // needs libxml2, which tool/build_ffmpeg.sh does not enable, and the
   // own one plays it through the HLS reader's variants and renditions.
   // MPEG-TS and HLS through the own demuxers, which put timestamps that
   // start over (in a file, at HLS discontinuities, across audio
   // renditions) on one timeline, and seek HLS by segment; FFmpeg's
-  // passes them on as they are. FFmpeg takes the rest and what those
-  // cannot play. Media Foundation and MediaCodec take TS video without
-  // extradata (Annex B, parameter sets in band).
-  return std::make_unique<ProbingDemuxer>(
-      [headers = headers](
-          std::unique_ptr<DataSource> probed) -> std::unique_ptr<Demuxer> {
-        return std::make_unique<FFmpegDemuxer>(std::move(probed), headers);
-      },
-      headers);
-#elif defined(LYCHEE_WITH_FFMPEG) && defined(__linux__) && !defined(__ANDROID__)
-  // The same as on Apple; FFmpegDemuxer opens the URL anew, since it
-  // reads through FFmpeg's own protocols here (ffmpeg_demuxer.h).
+  // passes them on as they are. FFmpegDemuxer opens the URL anew, since
+  // it reads through FFmpeg's own protocols on Linux (ffmpeg_demuxer.h).
   return std::make_unique<ProbingDemuxer>(
       [headers =
            headers](std::unique_ptr<DataSource>) -> std::unique_ptr<Demuxer> {
         return std::make_unique<FFmpegDemuxer>(headers);
       },
       headers);
-#elif defined(LYCHEE_WITH_FFMPEG)
-  return std::make_unique<FFmpegDemuxer>(headers);
-#elif defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__)
-#if defined(__ANDROID__)
-  if (const auto* backend = AndroidFFmpegExtension().backend()) {
-    return std::make_unique<ProbingDemuxer>(
-        [backend, headers = headers](std::unique_ptr<DataSource> probed) {
-          return backend->demuxer(std::move(probed), headers);
-        },
-        headers);
-  }
-#endif
-  return std::make_unique<ProbingDemuxer>(nullptr, headers);
 #else
   (void)headers;
   return nullptr;
@@ -146,72 +97,45 @@ std::unique_ptr<Demuxer> CreateDemuxer(const std::string& headers,
 
 std::vector<std::unique_ptr<VideoDecoder>> CreateVideoDecoders(
     [[maybe_unused]] bool allow_hardware,
-    uint32_t accepted_storage,
+    [[maybe_unused]] uint32_t accepted_storage,
     [[maybe_unused]] const VideoDevice& device,
     [[maybe_unused]] const std::shared_ptr<void>& surface,
     [[maybe_unused]] bool rotate_surface_frames) {
   std::vector<std::unique_ptr<VideoDecoder>> decoders;
-  [[maybe_unused]] auto accepts =
-      [accepted_storage](VideoFrameStorage storage) {
-        return (accepted_storage & static_cast<uint32_t>(storage)) != 0;
-      };
-#if defined(__ANDROID__) && defined(LYCHEE_WITH_FFMPEG)
-  if (allow_hardware && accepts(VideoFrameStorage::kAndroidSurface)) {
-    decoders.push_back(std::make_unique<MediaCodecVideoDecoder>(
-        surface, rotate_surface_frames));
-  }
-#elif defined(__ANDROID__)
-  // Without FFmpeg the platform's software decoders are the fallback, also
-  // when a hardware codec fails (the emulator's takes no HEVC Main 10).
+#if defined(__ANDROID__)
+  auto accepts = [accepted_storage](VideoFrameStorage storage) {
+    return (accepted_storage & static_cast<uint32_t>(storage)) != 0;
+  };
+  // The platform's software decoders are the fallback, also when a hardware
+  // codec fails (the emulator's takes no HEVC Main 10).
   if (accepts(VideoFrameStorage::kAndroidSurface)) {
     if (allow_hardware) {
       decoders.push_back(std::make_unique<MediaCodecVideoDecoder>(
           surface, rotate_surface_frames,
           MediaCodecVideoDecoder::Codecs::kHardwareOnly));
     }
-    if (!AndroidFFmpegExtension().backend()) {
-      decoders.push_back(std::make_unique<MediaCodecVideoDecoder>(
-          surface, rotate_surface_frames,
-          MediaCodecVideoDecoder::Codecs::kSoftwareOnly));
-    }
+    decoders.push_back(std::make_unique<MediaCodecVideoDecoder>(
+        surface, rotate_surface_frames,
+        MediaCodecVideoDecoder::Codecs::kSoftwareOnly));
   }
-  if (const auto* backend = AndroidFFmpegExtension().backend()) {
-    if (allow_hardware) {
-      decoders.push_back(backend->video(true, accepted_storage, device));
-    }
-    decoders.push_back(backend->video(false, accepted_storage, device));
-  }
-#endif
-#if defined(__APPLE__)
-#if TARGET_OS_OSX || defined(LYCHEE_WITH_FFMPEG)
-  // FFmpeg's VideoToolbox adapter waits after every frame. The native
-  // decoder batches file input; FFmpeg remains the fallback for streams
-  // it cannot decode.
+#elif defined(__APPLE__)
+#if TARGET_OS_OSX
   if (allow_hardware) {
     decoders.push_back(std::make_unique<VTVideoDecoder>(true));
   }
-#if !defined(LYCHEE_WITH_FFMPEG)
   decoders.push_back(std::make_unique<VTVideoDecoder>(false));
-#endif
 #else
   // iOS lets apps pick neither: VideoToolbox decides.
   decoders.push_back(std::make_unique<VTVideoDecoder>(true));
 #endif
-#endif
-#if defined(_WIN32)
-  // In both builds, ahead of FFmpeg's D3D11VA, which stays the fallback
-  // for what Windows' decoders refuse (HEVC without the Store's HEVC
-  // extension, VP9, a GPU without the profile).
+#elif defined(_WIN32)
   if (allow_hardware) {
     decoders.push_back(
         std::make_unique<MFVideoDecoder>(accepted_storage, device, true));
   }
-  // The system also decodes WMV in FFmpeg builds, whose optional FFmpeg
-  // does not ship these codecs. Keep its software MFT available.
-  decoders.push_back(std::make_unique<MFVideoDecoder>(accepted_storage, device,
-                                                      false, kNativeOnly));
-#endif
-#if defined(LYCHEE_WITH_FFMPEG)
+  decoders.push_back(
+      std::make_unique<MFVideoDecoder>(accepted_storage, device, false));
+#elif defined(__linux__) && defined(LYCHEE_WITH_FFMPEG)
   if (allow_hardware) {
     decoders.push_back(
         std::make_unique<FFmpegVideoDecoder>(true, accepted_storage, device));
@@ -272,19 +196,13 @@ std::shared_ptr<void> RetainVideoSurface([[maybe_unused]] void* surface) {
 std::vector<std::unique_ptr<AudioDecoder>> CreateAudioDecoders() {
   std::vector<std::unique_ptr<AudioDecoder>> decoders;
   decoders.push_back(std::make_unique<PcmAudioDecoder>());
-#if defined(__APPLE__) && !defined(LYCHEE_WITH_FFMPEG)
+#if defined(__APPLE__)
   decoders.push_back(std::make_unique<ATAudioDecoder>());
-#elif defined(__ANDROID__) && !defined(LYCHEE_WITH_FFMPEG)
-  if (const auto* backend = AndroidFFmpegExtension().backend()) {
-    decoders.push_back(backend->audio());
-    return decoders;
-  }
+#elif defined(__ANDROID__)
   decoders.push_back(std::make_unique<MediaCodecAudioDecoder>());
-#endif
-#if defined(_WIN32)
-  decoders.push_back(std::make_unique<MFAudioDecoder>(kNativeOnly));
-#endif
-#if defined(LYCHEE_WITH_FFMPEG)
+#elif defined(_WIN32)
+  decoders.push_back(std::make_unique<MFAudioDecoder>());
+#elif defined(__linux__) && defined(LYCHEE_WITH_FFMPEG)
   decoders.push_back(std::make_unique<FFmpegAudioDecoder>());
 #endif
   return decoders;
@@ -313,17 +231,14 @@ int VideoCodecSupported(VideoCodec codec, [[maybe_unused]] bool hardware) {
   Merge(hardware ? (VTVideoDecoder::HardwareDecodes(codec) ? 1 : 0) : 1,
         &result);
 #elif defined(__ANDROID__)
-  // MediaCodec lists its codecs only through Java (MediaCodecList), and
-  // the FFmpeg extension's build is not known here.
+  // MediaCodec lists its codecs only through Java (MediaCodecList).
   Merge(-1, &result);
 #elif defined(_WIN32)
   // Whether a GPU decodes it depends on the adapter and the stream's
   // profile, found only when one opens.
   Merge(hardware ? -1 : (MFVideoDecoder::CanDecode(codec) ? 1 : 0), &result);
-#endif
-#if defined(LYCHEE_WITH_FFMPEG)
-  // FFmpeg's hardware decoding (VAAPI, D3D11VA, MediaCodec) is found only
-  // by opening a device.
+#elif defined(__linux__) && defined(LYCHEE_WITH_FFMPEG)
+  // FFmpeg's hardware decoding (VAAPI) is found only by opening a device.
   if (FFmpegDecodes(codec)) {
     Merge(hardware ? -1 : 1, &result);
   }
@@ -336,17 +251,15 @@ int AudioCodecSupported(AudioCodec codec) {
     return 0;
   }
   int result = 0;
-#if defined(__APPLE__) && !defined(LYCHEE_WITH_FFMPEG)
+#if defined(__APPLE__)
   // AudioToolbox has both.
   Merge(1, &result);
-#elif defined(__ANDROID__) && !defined(LYCHEE_WITH_FFMPEG)
-  // Android requires an AAC decoder; ALAC is up to the device, or the
-  // FFmpeg extension.
+#elif defined(__ANDROID__)
+  // Android requires an AAC decoder; ALAC is up to the device.
   Merge(codec == AudioCodec::kAAC ? 1 : -1, &result);
-#elif defined(_WIN32) && !defined(LYCHEE_WITH_FFMPEG)
+#elif defined(_WIN32)
   Merge(MFAudioDecoder::CanDecode(codec) ? 1 : 0, &result);
-#endif
-#if defined(LYCHEE_WITH_FFMPEG)
+#elif defined(__linux__) && defined(LYCHEE_WITH_FFMPEG)
   Merge(FFmpegDecodes(codec) ? 1 : 0, &result);
 #endif
   return result;
@@ -354,18 +267,13 @@ int AudioCodecSupported(AudioCodec codec) {
 
 std::unique_ptr<SubtitleDecoder> CreateSubtitleDecoder(
     [[maybe_unused]] const SubtitleConfig& config) {
-#if defined(LYCHEE_WITH_FFMPEG)
-  return std::make_unique<FFmpegSubtitleDecoder>();
-#elif defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__)
-#if defined(__ANDROID__)
-  if (const auto* backend = AndroidFFmpegExtension().backend()) {
-    return backend->subtitle();
-  }
-#endif
+#if defined(__APPLE__) || defined(_WIN32) || defined(__ANDROID__)
   if (!config.normalized && config.codec_name == "hdmv_pgs_subtitle") {
     return std::make_unique<PgsSubtitleDecoder>();
   }
   return std::make_unique<TextSubtitleDecoder>();
+#elif defined(__linux__) && defined(LYCHEE_WITH_FFMPEG)
+  return std::make_unique<FFmpegSubtitleDecoder>();
 #else
   return nullptr;
 #endif

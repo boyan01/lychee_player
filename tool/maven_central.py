@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate, sign and upload the two Android SDK publications as one bundle."""
+"""Validate, sign and upload the Android SDK publication as one bundle."""
 
 import argparse
 import base64
@@ -22,7 +22,7 @@ import zipfile
 
 GROUP_ID = "io.github.boyan01.lychee"
 GROUP_PATH = GROUP_ID.replace(".", "/")
-ARTIFACTS = ("lychee", "lychee-ffmpeg")
+ARTIFACTS = ("lychee",)
 BASE_URL = "https://central.sonatype.com/api/v1/publisher"
 NAMESPACE = {"m": "http://maven.apache.org/POM/4.0.0"}
 
@@ -52,20 +52,12 @@ def validate_publication(files, version):
                           "developers/developer/name", "scm/connection", "scm/url"):
                 if not value(field):
                     raise ValueError(f"{name}: missing {field}")
-            if artifact == "lychee-ffmpeg":
-                dependencies = root.findall("m:dependencies/m:dependency", NAMESPACE)
-                if not any(d.findtext("m:groupId", namespaces=NAMESPACE) == GROUP_ID
-                           and d.findtext("m:artifactId", namespaces=NAMESPACE) == "lychee"
-                           and d.findtext("m:version", namespaces=NAMESPACE) == version
-                           for d in dependencies):
-                    raise ValueError(f"{name}: missing matching base dependency")
         else:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 entries = archive.namelist()
                 if name.endswith(".aar"):
                     for abi in ("armeabi-v7a", "arm64-v8a", "x86_64"):
-                        library = "liblychee.so" if artifact == "lychee" else "liblychee_ffmpeg.so"
-                        if f"jni/{abi}/{library}" not in entries:
+                        if f"jni/{abi}/liblychee.so" not in entries:
                             raise ValueError(f"{name}: missing {abi} native library")
                 elif name.endswith("-sources.jar"):
                     if not any(n.endswith(".kt") for n in entries) or "native/include/lychee/lychee.h" not in entries:
@@ -178,7 +170,7 @@ def check_bundle(path, version, unsigned=False):
                     run_gpg(home, "--verify", str(signature), str(artifact))
             finally:
                 stop_agent(directory)
-    print("Validated both publications, documentation, sources, checksums" +
+    print("Validated publication, documentation, sources, checksums" +
           (" (unsigned test only)" if unsigned else " and signatures"))
 
 
