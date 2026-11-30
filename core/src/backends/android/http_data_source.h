@@ -8,9 +8,6 @@
 
 namespace lychee {
 
-// Whether HttpDataSource can open anything: there is a Java VM.
-bool HttpDataSourceAvailable();
-
 // http(s) through Java's HttpURLConnection, over JNI: the platform's
 // proxies, CAs and network security config, as NSURLSession gives Apple
 // (backends/apple/http_data_source.mm, whose behaviour this follows).

@@ -76,6 +76,10 @@ bool NormalizeHttpHeaders(std::string_view text, std::string* headers);
 std::vector<std::pair<std::string, std::string>> SplitHttpHeaders(
     const std::string& headers);
 
+// Whether OpenDataSource() can open http(s):// URLs in this process (on
+// Android this requires a Java VM; false when built without an HTTP client).
+bool HttpDataSourceAvailable();
+
 // Blocking. A path or file:// URL, or http(s):// where the platform has a
 // client (Apple, Windows; Android with a Java VM) or FFmpeg's (Linux),
 // whose requests carry |headers| (normalized); on Android also content://

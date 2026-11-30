@@ -69,6 +69,10 @@ set(LYCHEE_SOURCES
   src/pipeline/vsync_estimator.cc
 )
 
+if(NOT ANDROID)
+  list(APPEND LYCHEE_SOURCES src/base/crypto.cc)
+endif()
+
 if(LYCHEE_WITH_FFMPEG)
   list(APPEND LYCHEE_SOURCES
     src/backends/ffmpeg/ffmpeg_audio_decoder.cc

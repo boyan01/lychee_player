@@ -75,10 +75,8 @@ class Thumbnailer {
   std::unique_ptr<Demuxer> demuxer_holder_;
   int stream_ = -1;
   VideoConfig config_;
-#if defined(__ANDROID__)
-  // Outlives the decoders, which render into it.
+  // Outlives the decoders, which render into it (on platforms that use one).
   std::shared_ptr<SurfaceFrameReader> surface_reader_;
-#endif
   std::vector<std::unique_ptr<VideoDecoder>> candidates_;
   // Replacing the decoder also takes |mutex_| so Cancel() can abort it.
   std::unique_ptr<VideoDecoder> decoder_;

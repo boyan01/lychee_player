@@ -363,6 +363,16 @@ std::vector<std::pair<std::string, std::string>> SplitHttpHeaders(
   return pairs;
 }
 
+#if !defined(__ANDROID__)
+bool HttpDataSourceAvailable() {
+#if defined(__APPLE__) || defined(_WIN32) || defined(LYCHEE_WITH_FFMPEG)
+  return true;
+#else
+  return false;
+#endif
+}
+#endif
+
 std::unique_ptr<DataSource> OpenDataSource(const std::string& url,
                                            std::string* error,
                                            const std::string& headers) {

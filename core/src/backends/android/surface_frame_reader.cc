@@ -1,6 +1,6 @@
 #define LOG_TAG "thumbnail"
 
-#include "backends/android/surface_frame_reader.h"
+#include "media/surface_frame_reader.h"
 
 #include <android/hardware_buffer.h>
 #include <media/NdkImage.h>
@@ -19,6 +19,22 @@
 namespace lychee {
 
 namespace {
+
+class AndroidSurfaceFrameReader final : public SurfaceFrameReader {
+ public:
+  explicit AndroidSurfaceFrameReader(AImageReader* reader) : reader_(reader) {}
+  ~AndroidSurfaceFrameReader() override { AImageReader_delete(reader_); }
+  AndroidSurfaceFrameReader(const AndroidSurfaceFrameReader&) = delete;
+  AndroidSurfaceFrameReader& operator=(const AndroidSurfaceFrameReader&) =
+      delete;
+
+  std::shared_ptr<void> surface() const override;
+  std::shared_ptr<VideoFrame> Read(const VideoFrame& frame,
+                                   const VideoConfig& config) override;
+
+ private:
+  AImageReader* const reader_;
+};
 
 void DiscardPending(AImageReader* reader) {
   AImage* image = nullptr;
@@ -53,34 +69,13 @@ uint8_t Clamp(float value) {
   return static_cast<uint8_t>(std::clamp(value + 0.5f, 0.0f, 255.0f));
 }
 
-}  // namespace
-
-std::shared_ptr<SurfaceFrameReader> SurfaceFrameReader::Create(int width,
-                                                               int height) {
-  AImageReader* reader = nullptr;
-  if (AImageReader_newWithUsage(
-          std::max(width, 1), std::max(height, 1), AIMAGE_FORMAT_YUV_420_888,
-          AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, 2, &reader) != AMEDIA_OK) {
-    LOGW("cannot create a YUV ImageReader");
-    return nullptr;
-  }
-  return std::shared_ptr<SurfaceFrameReader>(new SurfaceFrameReader(reader));
-}
-
-SurfaceFrameReader::SurfaceFrameReader(AImageReader* reader)
-    : reader_(reader) {}
-
-SurfaceFrameReader::~SurfaceFrameReader() {
-  AImageReader_delete(reader_);
-}
-
-std::shared_ptr<void> SurfaceFrameReader::surface() const {
+std::shared_ptr<void> AndroidSurfaceFrameReader::surface() const {
   ANativeWindow* window = nullptr;
   AImageReader_getWindow(reader_, &window);
   return RetainVideoSurface(window);
 }
 
-std::shared_ptr<VideoFrame> SurfaceFrameReader::Read(
+std::shared_ptr<VideoFrame> AndroidSurfaceFrameReader::Read(
     const VideoFrame& frame,
     const VideoConfig& config) {
   if (!frame.present) {
@@ -174,6 +169,20 @@ std::shared_ptr<VideoFrame> SurfaceFrameReader::Read(
   result->stride = out_width * 4;
   result->owner = std::move(pixels);
   return result;
+}
+
+}  // namespace
+
+std::shared_ptr<SurfaceFrameReader> CreateSurfaceFrameReader(int width,
+                                                             int height) {
+  AImageReader* reader = nullptr;
+  if (AImageReader_newWithUsage(
+          std::max(width, 1), std::max(height, 1), AIMAGE_FORMAT_YUV_420_888,
+          AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, 2, &reader) != AMEDIA_OK) {
+    LOGW("cannot create a YUV ImageReader");
+    return nullptr;
+  }
+  return std::make_shared<AndroidSurfaceFrameReader>(reader);
 }
 
 }  // namespace lychee
