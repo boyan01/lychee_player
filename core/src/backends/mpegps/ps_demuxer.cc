@@ -1,5 +1,5 @@
 #include "backends/mpegps/ps_demuxer.h"
-#include "backends/mp2t/elementary_stream.h"
+#include "media/elementary_stream.h"
 
 namespace lychee {
 namespace {

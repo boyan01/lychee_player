@@ -96,7 +96,7 @@ if(ANDROID)
     src/backends/android/media_codec_video_decoder.cc
     src/backends/android/surface_frame_reader.cc
     # Its SPS parser finds size changes for MediaCodec.
-    src/backends/mp2t/elementary_stream.cc
+    src/media/elementary_stream.cc
     src/media/data_source.cc
     # MP4, MPEG-TS, HLS and Matroska from files and http(s). With FFmpeg
     # only MPEG-TS and HLS go to these (media/factory.cc), as on Apple.
@@ -147,7 +147,7 @@ if(WIN32)
     src/backends/hls/hls_demuxer.cc
     src/backends/hls/hls_playlist.cc
     src/backends/matroska/matroska_demuxer.cc
-    src/backends/mp2t/elementary_stream.cc
+    src/media/elementary_stream.cc
     src/backends/mp2t/ts_demuxer.cc
     src/backends/mp2t/ts_parser.cc
     src/backends/mp2t/ts_reader.cc
@@ -175,7 +175,7 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
     src/backends/hls/hls_demuxer.cc
       src/backends/hls/hls_playlist.cc
       src/backends/matroska/matroska_demuxer.cc
-      src/backends/mp2t/elementary_stream.cc
+      src/media/elementary_stream.cc
       src/backends/mp2t/ts_demuxer.cc
       src/backends/mp2t/ts_parser.cc
       src/backends/mp2t/ts_reader.cc
@@ -207,7 +207,7 @@ if(APPLE)
     src/backends/hls/hls_demuxer.cc
     src/backends/hls/hls_playlist.cc
     src/backends/matroska/matroska_demuxer.cc
-    src/backends/mp2t/elementary_stream.cc
+    src/media/elementary_stream.cc
     src/backends/mp2t/ts_demuxer.cc
     src/backends/mp2t/ts_parser.cc
     src/backends/mp2t/ts_reader.cc

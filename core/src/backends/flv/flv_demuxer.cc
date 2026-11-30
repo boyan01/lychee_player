@@ -6,9 +6,9 @@
 #include <iterator>
 #include <utility>
 
-#include "backends/mp2t/elementary_stream.h"
 #include "base/log.h"
 #include "media/annexb.h"
+#include "media/elementary_stream.h"
 
 namespace lychee {
 namespace {

@@ -35,7 +35,6 @@ add_library(lychee_parsers STATIC
   ${_src}/backends/hls/hls_demuxer.cc
   ${_src}/backends/hls/hls_playlist.cc
   ${_src}/backends/matroska/matroska_demuxer.cc
-  ${_src}/backends/mp2t/elementary_stream.cc
   ${_src}/backends/mp2t/ts_demuxer.cc
   ${_src}/backends/mp2t/ts_parser.cc
   ${_src}/backends/mp2t/ts_reader.cc
@@ -47,6 +46,7 @@ add_library(lychee_parsers STATIC
   ${_src}/media/annexb.cc
   ${_src}/media/codec.cc
   ${_src}/media/data_source.cc
+  ${_src}/media/elementary_stream.cc
   ${_src}/media/pgs_subtitle_decoder.cc
   ${_src}/media/subtitle_decoder.cc
   ${_src}/media/subtitle_file.cc

@@ -16,8 +16,8 @@
 #include <string>
 
 #include "backends/android/media_codec_name.h"
-#include "backends/mp2t/elementary_stream.h"
 #include "base/log.h"
+#include "media/elementary_stream.h"
 
 namespace lychee {
 
