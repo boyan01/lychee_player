@@ -64,10 +64,6 @@ constexpr int64_t kNextJoinWait = kMicrosPerSecond;
 // seek is left to notice; calls that need it notify it.
 constexpr auto kControlPoll = std::chrono::milliseconds(10);
 constexpr auto kIdleControlPoll = std::chrono::milliseconds(100);
-// A loop trims at most this much from the container's start and end where
-// the tracks start later or end sooner: codec priming and padding (AAC's
-// 1024 samples, Opus's pre-skip, a duration rounded up), not content.
-constexpr int64_t kMaxLoopTrim = 100 * kMicrosPerMilli;
 // Input that cannot seek never goes back, so its subtitle cues are
 // dropped once they ended this long before the subtitle time playing:
 // enough for a later, larger subtitle delay to still find them.
@@ -246,7 +242,6 @@ void Player::StopPipeline() {
     histories_.clear();
     demuxer = std::move(demuxer_);
     join = std::move(join_);
-    item_base_ = 0;
     waiting_for_next_ = false;
     advance_pending_ = false;
     live_ = false;
@@ -271,11 +266,7 @@ void Player::StopPipeline() {
     catching_up_ = false;
     loop_seek_pending_ = false;
     prerolling_ = false;
-    loops_ = 0;
-    loop_start_ = loop_length_ = 0;
-    spans_.clear();
-    loop_end_ = kNoTimestamp;
-    PublishLoopMapLocked();
+    timeline_.ResetLocked();
     track_request_ = TrackRequest();
     changing_tracks_ = TrackRequest();
     input_error_.clear();
@@ -405,7 +396,8 @@ bool Player::SwitchSource(const std::string& url,
       if (video_renderer_ && !seek_pending_ && !seek_in_progress_) {
         const int64_t end = video_renderer_->shown_end();
         if (end != kNoTimestamp) {
-          shown_end = end - LoopOffsetLocked(end) - media_info_.start_time;
+          shown_end =
+              end - timeline_.OffsetLocked(end) - media_info_.start_time;
         }
       }
     }
@@ -573,7 +565,7 @@ bool Player::JoinNext() {
     // renderers set to end with its pass (ApplyLoopEndLocked()). This item
     // must seek for a seek before the next one starts to take it back.
     const bool may_join = next_ && !join_ && !looping_ && !live_ &&
-                          loops_ == 0 && media_info_.seekable &&
+                          timeline_.loops() == 0 && media_info_.seekable &&
                           media_info_.duration != kNoTimestamp &&
                           media_info_.duration > 0 && !seek_pending_ &&
                           !track_request_.pending() && !quit_;
@@ -605,7 +597,7 @@ bool Player::JoinNext() {
   join->info = item->demuxer->media_info();
   join->video_stream = video_stream;
   join->audio_stream = audio_stream;
-  join->at = item_base_ + loop_start_ + loop_length_;
+  join->at = timeline_.NextPassBoundary();
   join->base = join->at - join->info.start_time;
   std::vector<int> streams;
   for (int stream : {video_stream, audio_stream}) {
@@ -633,7 +625,7 @@ bool Player::JoinNext() {
     return false;
   }
   LOGI("the next item %s joins at %lld ms", item->url.c_str(),
-       Millis(join->at - media_info_.start_time - item_base_));
+       Millis(join->at - media_info_.start_time - timeline_.item_base()));
   video_last_pts_ = std::max(video_last_pts_, join->at);
   audio_last_pts_ = std::max(audio_last_pts_, join->at);
   // The cap may have changed while the read thread owned |item|.
@@ -641,10 +633,11 @@ bool Player::JoinNext() {
   join->previous = std::move(demuxer_);
   demuxer_ = std::move(item->demuxer);
   join->item = std::move(item);
+  const int64_t join_at = join->at;
+  const int64_t join_base = join->base;
   join_ = std::move(join);
-  // From here on, of the joined item's streams.
-  spans_.clear();
-  PublishLoopMapLocked();
+  // From here on, spans track the joined item's streams.
+  timeline_.BeginJoinLocked(join_at, join_base);
   return true;
 }
 
@@ -661,11 +654,7 @@ std::unique_ptr<Demuxer> Player::CrossLocked() {
       subtitle_renderers_.count(media_info_.default_subtitle_stream)
           ? media_info_.default_subtitle_stream
           : -1;
-  item_base_ = join->base;
-  loops_ = 0;
-  loop_start_ = loop_length_ = 0;
-  loop_end_ = kNoTimestamp;
-  PublishLoopMapLocked();
+  timeline_.CrossJoinLocked();
   AdoptItemVariantsLocked();
   variant_switches_ = std::move(join->variant_switches);
   ApplyVariantsLocked();
@@ -696,8 +685,7 @@ std::unique_ptr<Player::NextItem> Player::UnjoinLocked() {
   LOGI("taking back the next item %s", item->url.c_str());
   item->demuxer = std::move(demuxer_);
   demuxer_ = std::move(join->previous);
-  spans_.clear();
-  PublishLoopMapLocked();
+  timeline_.CancelJoinLocked();
   return item;
 }
 
@@ -792,12 +780,7 @@ void Player::AdvanceToNext() {
     subtitle_stream_ = subtitle_renderers_.count(info.default_subtitle_stream)
                            ? info.default_subtitle_stream
                            : -1;
-    item_base_ = 0;
-    loops_ = 0;
-    loop_start_ = loop_length_ = 0;
-    loop_end_ = kNoTimestamp;
-    spans_.clear();
-    PublishLoopMapLocked();
+    timeline_.ResetLocked();
     // Reported as at its start until it plays, as a seek is.
     seek_target_ = 0;
     seek_in_progress_ = true;
@@ -1488,7 +1471,7 @@ int64_t Player::PositionLocked() const {
   }
   const int64_t now = clock_.Now();
   int64_t position = std::max<int64_t>(
-      now - ItemOffsetLocked(now) - media_info_.start_time, 0);
+      now - timeline_.ItemOffsetLocked(now) - media_info_.start_time, 0);
   if (media_info_.duration != kNoTimestamp) {
     position = std::min(position, media_info_.duration);
   }
@@ -1525,7 +1508,7 @@ int64_t Player::buffered_position() const {
     end = now;
   }
   // Read into the next pass or item: buffered to the end of this one.
-  end -= ItemOffsetLocked(now) + media_info_.start_time;
+  end -= timeline_.ItemOffsetLocked(now) + media_info_.start_time;
   if (media_info_.duration != kNoTimestamp) {
     end = std::min(end, media_info_.duration);
   }
@@ -1714,7 +1697,8 @@ SubtitleRenderer* Player::SelectedSubtitleLocked() const {
 int64_t Player::SubtitleTimeLocked(int64_t media_time) const {
   // Subtitle packets keep the file's timeline, so every pass finds the
   // same cues.
-  int64_t time = media_time - LoopOffsetLocked(media_time) - subtitle_delay_;
+  int64_t time =
+      media_time - timeline_.OffsetLocked(media_time) - subtitle_delay_;
   if (ExternalSubtitleManager::IsExternalStream(subtitle_stream_)) {
     time -= media_info_.start_time;
   }
@@ -1772,53 +1756,7 @@ std::shared_ptr<VideoFrame> Player::AcquireFrame(int64_t display_time) {
 }
 
 int64_t Player::UnloopedPts(int64_t pts) const {
-  if (pts == kNoTimestamp) {
-    return pts;
-  }
-  std::lock_guard<std::mutex> lock(loop_mutex_);
-  return pts - loop_map_.Offset(pts);
-}
-
-int64_t Player::LoopMap::Offset(int64_t media_time) const {
-  // A joined item's single pass.
-  if (join_at != kNoTimestamp && media_time >= join_at) {
-    return join_base;
-  }
-  if (loops == 0) {
-    return base;
-  }
-  // Still the last pass when it ends there.
-  if (end != kNoTimestamp) {
-    media_time = std::min(media_time, end - 1);
-  }
-  // Pass 0 runs from the file's start to |start| + |length|.
-  const int64_t pass =
-      std::clamp<int64_t>((media_time - base - start) / length, 0, loops);
-  return base + pass * length;
-}
-
-Player::LoopMap Player::LoopMapLocked() const {
-  LoopMap map{item_base_, loops_, loop_start_, loop_length_, loop_end_};
-  if (join_) {
-    map.join_at = join_->at;
-    map.join_base = join_->base;
-  }
-  return map;
-}
-
-int64_t Player::LoopOffsetLocked(int64_t media_time) const {
-  return LoopMapLocked().Offset(media_time);
-}
-
-int64_t Player::ItemOffsetLocked(int64_t media_time) const {
-  // The item before a joined one has a single pass (JoinNext()).
-  return join_ ? item_base_ : LoopOffsetLocked(media_time);
-}
-
-void Player::PublishLoopMapLocked() {
-  const LoopMap map = LoopMapLocked();
-  std::lock_guard<std::mutex> lock(loop_mutex_);
-  loop_map_ = map;
+  return timeline_.UnloopedPts(pts);
 }
 
 void Player::ApplyLoopEndLocked() {
@@ -1826,17 +1764,7 @@ void Player::ApplyLoopEndLocked() {
   if (seeking_ || seek_pending_) {
     return;
   }
-  loop_end_ = kNoTimestamp;
-  int64_t end = kNoTimestamp;
-  if (!looping_ && loops_ > 0) {
-    const int64_t pass =
-        (LoopOffsetLocked(clock_.Now()) - item_base_) / loop_length_;
-    if (loops_ > pass) {
-      end = item_base_ + loop_start_ + (pass + 1) * loop_length_;
-    }
-  }
-  loop_end_ = end;
-  PublishLoopMapLocked();
+  const int64_t end = timeline_.ApplyLoopEndLocked(looping_, clock_.Now());
   if (video_renderer_) {
     video_renderer_->SetEndTime(end);
   }
@@ -1956,14 +1884,13 @@ void Player::Run(const std::string& url) {
           // A track change resumes where playback is.
           resync = true;
           const int64_t now = clock_.Now();
-          const int64_t offset = LoopOffsetLocked(now);
+          const int64_t offset = timeline_.OffsetLocked(now);
           if (!play_when_ready_ && tracks.video == kUnchanged &&
               tracks.redraw_surface_pts != kNoTimestamp &&
-              LoopOffsetLocked(tracks.redraw_surface_pts) == offset) {
+              timeline_.OffsetLocked(tracks.redraw_surface_pts) == offset) {
             redraw_surface_pts = tracks.redraw_surface_pts;
           }
-          const int64_t passes = offset - item_base_;
-          resync_loops = passes ? passes / loop_length_ : 0;
+          resync_loops = timeline_.PassCountForOffsetLocked(offset);
           int64_t position = std::max<int64_t>(
               now - offset - media_info_.start_time, 0);
           if (media_info_.duration != kNoTimestamp) {
@@ -2596,8 +2523,7 @@ void Player::ReadPacket() {
   const int audio_stream = join ? join->audio_stream : audio_stream_;
   const std::map<int, std::unique_ptr<SubtitleRenderer>>& subtitles =
       join ? join->subtitles : subtitle_renderers_;
-  const int64_t offset =
-      join ? join->base : item_base_ + (loops_ ? loops_ * loop_length_ : 0);
+  const int64_t offset = join ? join->base : timeline_.CurrentPassOffset();
   if (result != DemuxerReadResult::kOk) {
     if (video_stream >= 0) {
       video_queue_.Push(EncodedPacket::CreateEndOfStream(video_stream));
@@ -2619,17 +2545,10 @@ void Player::ReadPacket() {
     return;
   }
 
-  if (packet->pts != kNoTimestamp && (packet->stream_index == video_stream ||
-                                      packet->stream_index == audio_stream)) {
-    StreamSpan& span = spans_[packet->stream_index];
-    if (span.first == kNoTimestamp || packet->pts < span.first) {
-      span.first = packet->pts;
-    }
-    const int64_t end = packet->pts + std::max<int64_t>(packet->duration, 0);
-    if (span.end == kNoTimestamp || end >= span.end) {
-      span.end = end;
-      span.open_end = packet->duration <= 0;
-    }
+  if (packet->stream_index == video_stream ||
+      packet->stream_index == audio_stream) {
+    timeline_.RecordPacketSpan(packet->stream_index, packet->pts,
+                               packet->duration);
   }
   if (offset && (packet->stream_index == video_stream ||
                  packet->stream_index == audio_stream)) {
@@ -2680,7 +2599,7 @@ void Player::ReadPacket() {
       std::lock_guard<std::mutex> lock(mutex_);
       if (!(join ? join->info : media_info_).seekable) {
         const int64_t now = clock_.Now();
-        ended_by = now - LoopOffsetLocked(now) - subtitle_delay_ -
+        ended_by = now - timeline_.OffsetLocked(now) - subtitle_delay_ -
                    kUnseekableSubtitleHistory;
       }
     }
@@ -2716,14 +2635,13 @@ bool Player::WrapLoop() {
     }
     return false;
   }
-  if (loops_ == 0) {
+  if (timeline_.loops() == 0) {
     SetLoopSpan();
   }
   // Each pass lasts |loop_length_|: audio past it (encoder padding) is
   // cut, and a shorter track is padded with silence, so passes neither
   // overlap nor leave gaps.
-  const int64_t boundary =
-      item_base_ + loop_start_ + (loops_ + 1) * loop_length_;
+  const int64_t boundary = timeline_.NextPassBoundary();
   if (video_stream_ >= 0) {
     video_queue_.Push(EncodedPacket::CreateBoundary(video_stream_, boundary));
   }
@@ -2734,11 +2652,10 @@ bool Player::WrapLoop() {
     subtitle->Flush();
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  loops_++;
-  PublishLoopMapLocked();
+  const int64_t loops = timeline_.AdvanceLoopPassLocked();
   video_last_pts_ = std::max(video_last_pts_, boundary);
   audio_last_pts_ = std::max(audio_last_pts_, boundary);
-  LOGI("loop: reading pass %lld", static_cast<long long>(loops_));
+  LOGI("loop: reading pass %lld", static_cast<long long>(loops));
   // Looping went off since the check above.
   if (!looping_) {
     ApplyLoopEndLocked();
@@ -2747,54 +2664,16 @@ bool Player::WrapLoop() {
 }
 
 void Player::SetLoopSpan() {
-  // The container's duration may count codec padding past the tracks'
-  // end (Matroska and WebM written by FFmpeg: Duration on the block
-  // timeline, rounded up), and audio may start with priming before the
-  // video (MPEG-TS, which has no edit list). Each would play as silence
-  // at every seam, so later passes take the span all selected tracks
-  // cover, when it differs by padding alone. The first pass keeps the
-  // file's own start.
   const int64_t file_start = media_info_.start_time;
   const int64_t file_end = file_start + media_info_.duration;
-  int64_t start = file_start;
-  int64_t end = kInfiniteTime;
-  bool start_known = true;
-  bool end_known = true;
-  for (int stream : {video_stream_, audio_stream_}) {
-    if (stream < 0) {
-      continue;
-    }
-    auto it = spans_.find(stream);
-    if (it == spans_.end()) {
-      start_known = end_known = false;
-      break;
-    }
-    start = std::max(start, it->second.first);
-    if (it->second.open_end) {
-      end_known = false;
-    } else {
-      end = std::min(end, it->second.end);
-    }
-  }
-  int64_t loop_start = file_start;
-  int64_t loop_end = file_end;
-  if (start_known && start - file_start <= kMaxLoopTrim) {
-    loop_start = start;
-  }
-  if (end_known && end < file_end && file_end - end <= kMaxLoopTrim) {
-    loop_end = end;
-  }
-  if (loop_end - loop_start <= 0) {
-    loop_start = file_start;
-    loop_end = file_end;
-  }
+  const LoopTimeline::LoopSpan span = timeline_.ComputeLoopSpan(
+      file_start, media_info_.duration, video_stream_, audio_stream_);
   std::lock_guard<std::mutex> lock(mutex_);
-  loop_start_ = loop_start;
-  loop_length_ = loop_end - loop_start;
-  PublishLoopMapLocked();
-  if (loop_start != file_start || loop_end != file_end) {
+  timeline_.SetLoopSpanLocked(span);
+  const int64_t loop_end = span.start + span.length;
+  if (span.start != file_start || loop_end != file_end) {
     LOGI("loop: passes span %lld..%lld us of %lld..%lld",
-         static_cast<long long>(loop_start), static_cast<long long>(loop_end),
+         static_cast<long long>(span.start), static_cast<long long>(loop_end),
          static_cast<long long>(file_start), static_cast<long long>(file_end));
   }
 }
@@ -2823,7 +2702,7 @@ void Player::RestoreSurfaceFrameLocked() {
   // still serve this position.
   if (LiveWindow window; LiveWindowLocked(&window)) {
     const int64_t position =
-        pts - LoopOffsetLocked(pts) - media_info_.start_time;
+        pts - timeline_.OffsetLocked(pts) - media_info_.start_time;
     if (position < window.start || position > window.end) {
       return;
     }
@@ -2842,8 +2721,7 @@ void Player::ProcessSeek(int64_t target,
   const int64_t file_target = media_info_.start_time + target;
   // A resync stays in the pass playing; the read thread offsets its packets
   // by as much. Other seeks go back to the file's timeline.
-  const int64_t media_offset =
-      (resync ? item_base_ : 0) + (loops ? loops * loop_length_ : 0);
+  const int64_t media_offset = timeline_.SeekMediaOffset(resync, loops);
   const int64_t media_target = file_target + media_offset;
   LOGI("%s to %lld us", loop ? "loop" : "seek", static_cast<long long>(target));
   // The read starts the audio's preroll early (as Chromium's FFmpegDemuxer
@@ -2941,12 +2819,7 @@ void Player::ProcessSeek(int64_t target,
   variant_switches_.clear();
   input_error_.clear();
   waiting_for_next_ = false;
-  loops_ = loops;
-  if (!resync) {
-    item_base_ = 0;
-  }
-  loop_end_ = kNoTimestamp;
-  PublishLoopMapLocked();
+  timeline_.ApplySeekLocked(resync, loops);
   clock_.Reset(media_target);
   clock_running_ = false;
   if (audio_renderer_) {
@@ -3081,8 +2954,9 @@ void Player::UpdateStateLocked() {
         rebuffering_ = true;
         stats_.StartRebuffer(MonotonicMicros());
         const int64_t now = clock_.Now();
-        LOGI("rebuffering at %lld ms",
-             Millis(now - LoopOffsetLocked(now) - media_info_.start_time));
+        LOGI(
+            "rebuffering at %lld ms",
+            Millis(now - timeline_.OffsetLocked(now) - media_info_.start_time));
         SetStateLocked(PlayerState::kBuffering);
       }
       break;
@@ -3098,7 +2972,7 @@ void Player::UpdateStateLocked() {
     const int64_t now = clock_.Now();
     LOGI("variant of %lld bit/s plays from %lld ms",
          static_cast<long long>(variants_[variant].bandwidth),
-         Millis(now - LoopOffsetLocked(now) - media_info_.start_time));
+         Millis(now - timeline_.OffsetLocked(now) - media_info_.start_time));
     variant_logged_ = variant;
     PostEventLocked(PlayerEvent::kVariantChanged, variant);
   }

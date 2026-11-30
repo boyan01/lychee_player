@@ -57,6 +57,7 @@ set(LYCHEE_SOURCES
   src/pipeline/external_subtitles.cc
   src/pipeline/live_demuxer.cc
   src/pipeline/live_timeline.cc
+  src/pipeline/loop_timeline.cc
   src/pipeline/media_clock.cc
   src/pipeline/packet_history.cc
   src/pipeline/packet_queue.cc
