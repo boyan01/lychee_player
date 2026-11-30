@@ -18,6 +18,7 @@
 #include "pipeline/audio_renderer.h"
 #include "pipeline/external_subtitles.h"
 #include "pipeline/live_demuxer.h"
+#include "pipeline/loop_timeline.h"
 #include "pipeline/media_clock.h"
 #include "pipeline/packet_history.h"
 #include "pipeline/packet_queue.h"
@@ -370,8 +371,8 @@ class Player {
   // playback runs on without stopping. False if it cannot; the control
   // thread then loops by seeking.
   bool WrapLoop();
-  // Read thread, at the first wrap: |loop_start_| and |loop_length_| from
-  // |spans_|.
+  // Read thread, at the first wrap or gapless join: computes and commits the
+  // trimmed loop span on |timeline_|.
   void SetLoopSpan();
   // Read thread, at the end of the input: goes on reading the next item
   // (SetNext()) as later passes of a loop do, if its tracks continue the
@@ -403,30 +404,6 @@ class Player {
   // Stops opening the next item and drops it.
   void ClearNext();
   static void DropNext(std::unique_ptr<NextItem> item);
-  // How passes after the first map onto the file's timeline: |item_base_|,
-  // |loops_|, |loop_start_|, |loop_length_|, |loop_end_| and the item
-  // joined (|join_|).
-  struct LoopMap {
-    int64_t base = 0;
-    int64_t loops = 0;
-    int64_t start = 0;
-    int64_t length = 0;
-    int64_t end = kNoTimestamp;
-    // From |join_at| on, media time is the joined item's file time plus
-    // |join_base|.
-    int64_t join_at = kNoTimestamp;
-    int64_t join_base = 0;
-    // Media time less the file time playing at |media_time|.
-    int64_t Offset(int64_t media_time) const;
-  };
-  LoopMap LoopMapLocked() const;
-  int64_t LoopOffsetLocked(int64_t media_time) const;
-  // LoopOffsetLocked() for |media_info_|'s item: the one before a joined
-  // item until that plays (CrossLocked()), so that the position, duration
-  // and tracks change together.
-  int64_t ItemOffsetLocked(int64_t media_time) const;
-  // Copies the loop fields into |loop_map_|, after any of them changed.
-  void PublishLoopMapLocked();
   // Replays a paused Surface frame, or queues the seek fallback.
   void RestoreSurfaceFrameLocked();
   // Looping off after the read thread wrapped past the pass playing: the
@@ -591,39 +568,9 @@ class Player {
   // for the renderers to preroll.
   bool loop_seek_pending_ = false;
   bool prerolling_ = false;
-  // Times the read thread wrapped around since the last seek. Packets of
-  // pass N are read with timestamps N durations later, so the clock and
-  // renderers see one timeline that keeps going (WrapLoop()). Written
-  // under |mutex_| by the read thread, or by the control thread while it is
-  // parked; the read thread reads it without the lock.
-  int64_t loops_ = 0;
-  // Media time less file time of the item's first pass: 0, but for an item
-  // joined to the one before (JoinNext()) the time it started at less its
-  // start time, until a seek. Written like |loops_|.
-  int64_t item_base_ = 0;
-  // Passes after the first start at |loop_start_| + N * |loop_length_|
-  // (media time; file time plus N lengths), where the content starts and
-  // ends rather than the container (WrapLoop()). Set by the read thread
-  // like |loops_|, before the first wrap; used only while |loops_| > 0.
-  int64_t loop_start_ = 0;
-  int64_t loop_length_ = 0;
-  // Read thread only: the file time each video and audio stream's packets
-  // span, over all reads since the open.
-  struct StreamSpan {
-    int64_t first = kNoTimestamp;
-    int64_t end = kNoTimestamp;
-    // A packet with a timestamp but no duration: the end is unknown.
-    bool open_end = false;
-  };
-  std::map<int, StreamSpan> spans_;
-  // ApplyLoopEndLocked(): where playback ends instead of looping, or
-  // kNoTimestamp.
-  int64_t loop_end_ = kNoTimestamp;
-  // The loop fields for UnloopedPts(), which the caller's pull thread runs
-  // per frame: under a lock of their own, taken under |mutex_| or alone,
-  // so a frame pull never waits for |mutex_|.
-  mutable std::mutex loop_mutex_;
-  LoopMap loop_map_;
+  // Loop pass / gapless-join timeline offsets, per-stream spans and the
+  // lock-separated LoopMap snapshot for UnloopedPts().
+  LoopTimeline timeline_;
   TrackRequest track_request_;
   // The control thread's targets while renderers are being replaced.
   TrackRequest changing_tracks_;

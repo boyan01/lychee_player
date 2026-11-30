@@ -17,6 +17,7 @@ add_executable(lychee_unittests
   frame_scaler_test.cc
   live_demuxer_test.cc
   live_timeline_test.cc
+  loop_timeline_test.cc
   media_clock_test.cc
   packet_history_test.cc
   packet_queue_test.cc
