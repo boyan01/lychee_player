@@ -12,7 +12,6 @@
 #include "base/thread_name.h"
 #include "media/error.h"
 #include "media/factory.h"
-#include "media/subtitle_file.h"
 
 namespace lychee {
 
@@ -187,9 +186,7 @@ void Player::StopPipeline() {
     if (demuxer_) {
       demuxer_->Abort();
     }
-    for (DataSource* source : subtitle_sources_) {
-      source->Interrupt();
-    }
+    external_subtitles_.InterruptLoads();
   }
   condition_.notify_all();
   {
@@ -202,14 +199,7 @@ void Player::StopPipeline() {
     thread_.join();
   }
   // |quit_| keeps AddSubtitle() from starting more meanwhile.
-  std::vector<std::thread> subtitle_loads;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    subtitle_loads.swap(subtitle_loads_);
-  }
-  for (std::thread& load : subtitle_loads) {
-    load.join();
-  }
+  external_subtitles_.JoinLoads();
   // A track change in flight may have reset the queues for a new renderer.
   video_queue_.Abort();
   audio_queue_.Abort();
@@ -241,7 +231,7 @@ void Player::StopPipeline() {
   VideoRenderer::Ptr video;
   std::unique_ptr<AudioRenderer> audio;
   std::map<int, std::unique_ptr<SubtitleRenderer>> subtitles;
-  std::map<int, ExternalSubtitle> external_subtitles;
+  ExternalSubtitleManager::SavedTracks external_subtitles;
   std::unique_ptr<Demuxer> demuxer;
   // A joined item is dropped, even by SwitchSource(): its demuxer was
   // aborted with the read.
@@ -252,8 +242,7 @@ void Player::StopPipeline() {
     audio = std::move(audio_renderer_);
     subtitles = std::move(subtitle_renderers_);
     subtitle_renderers_.clear();
-    external_subtitles = std::move(external_subtitles_);
-    external_subtitles_.clear();
+    external_subtitles = external_subtitles_.TakeTracks();
     histories_.clear();
     demuxer = std::move(demuxer_);
     join = std::move(join_);
@@ -406,7 +395,7 @@ bool Player::SwitchSource(const std::string& url,
   int width;
   int height;
   int rotation;
-  std::map<int, ExternalSubtitle> subtitles;
+  ExternalSubtitleManager::SavedTracks subtitles;
   int subtitle_stream;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -425,15 +414,15 @@ bool Player::SwitchSource(const std::string& url,
     height = video_height_;
     rotation = video_rotation_;
     // The same content: subtitle files added for it still apply.
-    subtitles.swap(external_subtitles_);
+    subtitles = external_subtitles_.TakeTracks();
     subtitle_stream = subtitle_stream_;
   }
   StopPipeline();
   std::lock_guard<std::mutex> lock(mutex_);
   if (keep) {
     LOGI("switching source at %lld ms to %s", Millis(position), url.c_str());
-    external_subtitles_ = std::move(subtitles);
-    if (external_subtitles_.count(subtitle_stream)) {
+    external_subtitles_.RestoreTracks(std::move(subtitles));
+    if (external_subtitles_.Contains(subtitle_stream)) {
       subtitle_stream_ = subtitle_stream;
     }
     // What the caller shows stays until the new input reports its own.
@@ -667,7 +656,7 @@ std::unique_ptr<Demuxer> Player::CrossLocked() {
   audio_stream_ = join->audio_stream;
   subtitle_renderers_ = std::move(join->subtitles);
   // Subtitle files added were for the item before.
-  external_subtitles_.clear();
+  external_subtitles_.ClearTracks();
   subtitle_stream_ =
       subtitle_renderers_.count(media_info_.default_subtitle_stream)
           ? media_info_.default_subtitle_stream
@@ -771,7 +760,7 @@ void Player::AdvanceToNext() {
   VideoRenderer::Ptr old_video;
   std::unique_ptr<AudioRenderer> old_audio;
   std::map<int, std::unique_ptr<SubtitleRenderer>> old_subtitles;
-  std::map<int, ExternalSubtitle> old_external_subtitles;
+  ExternalSubtitleManager::SavedTracks old_external_subtitles;
   TrackRequest request;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -799,8 +788,7 @@ void Player::AdvanceToNext() {
     histories_ = std::move(histories);
     old_subtitles = std::move(subtitle_renderers_);
     subtitle_renderers_ = std::move(subtitles);
-    old_external_subtitles = std::move(external_subtitles_);
-    external_subtitles_.clear();
+    old_external_subtitles = external_subtitles_.TakeTracks();
     subtitle_stream_ = subtitle_renderers_.count(info.default_subtitle_stream)
                            ? info.default_subtitle_stream
                            : -1;
@@ -1153,9 +1141,10 @@ bool Player::SelectTrack(MediaType type, int track) {
         return false;
       }
       stream = streams[track];
-      const MediaType stream_type = stream >= kExternalSubtitleStream
-                                        ? MediaType::kSubtitle
-                                        : media_info_.streams[stream].type;
+      const MediaType stream_type =
+          ExternalSubtitleManager::IsExternalStream(stream)
+              ? MediaType::kSubtitle
+              : media_info_.streams[stream].type;
       if (stream_type != type) {
         return false;
       }
@@ -1163,7 +1152,7 @@ bool Player::SelectTrack(MediaType type, int track) {
     if (type == MediaType::kSubtitle) {
       // Its stream is read all along: nothing to seek or rebuild.
       if (stream >= 0 && !subtitle_renderers_.count(stream) &&
-          !external_subtitles_.count(stream)) {
+          !external_subtitles_.Contains(stream)) {
         return false;
       }
       if (stream != subtitle_stream_) {
@@ -1415,85 +1404,33 @@ int Player::AddSubtitle(const std::string& url,
       state_ == PlayerState::kError) {
     return -1;
   }
-  const int stream = next_external_subtitle_++;
-  subtitle_loads_pending_++;
-  subtitle_loads_.emplace_back(&Player::LoadSubtitle, this, stream, url,
-                               language, title, encoding, headers, select);
-  return stream;
+  ExternalSubtitleManager::LoadRequest request;
+  request.url = url;
+  request.language = language;
+  request.title = title;
+  request.encoding = encoding;
+  request.headers = headers;
+  request.select = select;
+  return external_subtitles_.StartLoad(
+      std::move(request), [this](ExternalSubtitleManager::LoadResult result) {
+        OnExternalSubtitleLoaded(std::move(result));
+      });
 }
 
-void Player::LoadSubtitle(int stream,
-                          const std::string& url,
-                          std::string language,
-                          std::string title,
-                          const std::string& encoding,
-                          const std::string& headers,
-                          bool select) {
-  SetCurrentThreadName("lychee-subtitle");
-  std::string error;
-  std::string data;
-  std::unique_ptr<DataSource> source = OpenInput(url, &error, headers);
-  bool stopped = false;
-  if (source) {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      stopped = quit_;
-      if (!stopped) {
-        subtitle_sources_.insert(source.get());
-      }
-    }
-    // The whole file: subtitles are small, and once in memory a seek
-    // needs nothing more.
-    uint8_t buffer[64 * 1024];
-    while (!stopped) {
-      const int64_t read = source->Read(static_cast<int64_t>(data.size()),
-                                        buffer, sizeof(buffer));
-      if (read < 0) {
-        error = source->error();
-        break;
-      }
-      if (read == 0) {
-        break;
-      }
-      data.append(reinterpret_cast<const char*>(buffer),
-                  static_cast<size_t>(read));
-      if (data.size() > kMaxSubtitleFileBytes) {
-        error = "larger than " + std::to_string(kMaxSubtitleFileBytes >> 20) +
-                " MB";
-        break;
-      }
-    }
-    std::lock_guard<std::mutex> lock(mutex_);
-    subtitle_sources_.erase(source.get());
-  }
-  std::vector<SubtitleCue> cues;
-  std::string format;
-  if (error.empty() && !ParseSubtitleFile(data, encoding, &cues, &format)) {
-    error = "not a SubRip, WebVTT or ASS file with cues";
-  }
-  ExternalSubtitle subtitle;
-  if (error.empty()) {
-    subtitle.renderer = std::make_unique<SubtitleRenderer>();
-    for (SubtitleCue& cue : cues) {
-      subtitle.renderer->AddCue(std::move(cue));
-    }
-    subtitle.codec = format;
-    subtitle.language = std::move(language);
-    subtitle.title = std::move(title);
-  }
+void Player::OnExternalSubtitleLoaded(
+    ExternalSubtitleManager::LoadResult result) {
   std::lock_guard<std::mutex> lock(mutex_);
-  subtitle_loads_pending_--;
-  if (quit_) {
+  const int stream = result.stream_id();
+  const bool select = result.select();
+  const ExternalSubtitleManager::CommitStatus status =
+      external_subtitles_.CommitLoad(std::move(result), /*cancelled=*/quit_);
+  if (status == ExternalSubtitleManager::CommitStatus::kCancelled) {
     return;
   }
-  if (!error.empty()) {
-    LOGW("subtitle %s not added: %s", url.c_str(), error.c_str());
+  if (status == ExternalSubtitleManager::CommitStatus::kFailed) {
     PostEventLocked(PlayerEvent::kSubtitleAdded, stream, 0);
     return;
   }
-  LOGI("subtitle %s added: %s, %zu cues, stream %d", url.c_str(),
-       subtitle.codec.c_str(), cues.size(), stream);
-  external_subtitles_[stream] = std::move(subtitle);
   if (select) {
     subtitle_stream_ = stream;
   }
@@ -1695,9 +1632,7 @@ std::vector<int> Player::TrackStreamsLocked() const {
       streams.push_back(info.index);
     }
   }
-  for (const auto& [stream, subtitle] : external_subtitles_) {
-    streams.push_back(stream);
-  }
+  external_subtitles_.AppendStreamIds(&streams);
   return streams;
 }
 
@@ -1705,15 +1640,15 @@ std::vector<TrackInfo> Player::tracks() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::vector<TrackInfo> tracks;
   for (int index : TrackStreamsLocked()) {
-    if (auto it = external_subtitles_.find(index);
-        it != external_subtitles_.end()) {
+    ExternalSubtitleInfo external;
+    if (external_subtitles_.GetTrackInfo(index, &external)) {
       TrackInfo track;
       track.type = MediaType::kSubtitle;
       track.stream_index = index;
       track.selected = index == subtitle_stream_;
-      track.codec = it->second.codec;
-      track.language = it->second.language;
-      track.title = it->second.title;
+      track.codec = std::move(external.codec);
+      track.language = std::move(external.language);
+      track.title = std::move(external.title);
       track.external = true;
       tracks.push_back(std::move(track));
       continue;
@@ -1768,9 +1703,9 @@ std::shared_ptr<const std::vector<uint8_t>> Player::artwork() const {
 }
 
 SubtitleRenderer* Player::SelectedSubtitleLocked() const {
-  if (auto it = external_subtitles_.find(subtitle_stream_);
-      it != external_subtitles_.end()) {
-    return it->second.renderer.get();
+  if (SubtitleRenderer* renderer =
+          external_subtitles_.FindRenderer(subtitle_stream_)) {
+    return renderer;
   }
   auto it = subtitle_renderers_.find(subtitle_stream_);
   return it == subtitle_renderers_.end() ? nullptr : it->second.get();
@@ -1780,7 +1715,7 @@ int64_t Player::SubtitleTimeLocked(int64_t media_time) const {
   // Subtitle packets keep the file's timeline, so every pass finds the
   // same cues.
   int64_t time = media_time - LoopOffsetLocked(media_time) - subtitle_delay_;
-  if (subtitle_stream_ >= kExternalSubtitleStream) {
+  if (ExternalSubtitleManager::IsExternalStream(subtitle_stream_)) {
     time -= media_info_.start_time;
   }
   return time;
@@ -2283,7 +2218,7 @@ bool Player::Prepare(const std::string& url, std::string* error) {
   video_stream_ = video ? video_index : -1;
   audio_stream_ = audio ? info.default_audio_stream : -1;
   // A subtitle file added while the input opened stays selected.
-  if (subtitle_stream_ < kExternalSubtitleStream) {
+  if (!ExternalSubtitleManager::IsExternalStream(subtitle_stream_)) {
     subtitle_stream_ = subtitles.count(info.default_subtitle_stream)
                            ? info.default_subtitle_stream
                            : -1;
@@ -3284,7 +3219,8 @@ bool Player::SettledForTesting(int64_t until) const {
   // can be seconds of virtual time: wait for it, or the caller sees them
   // late, as a cue shown from a time past its start. Likewise a subtitle
   // file still loading, whose cues would come in late.
-  if (!events_.empty() || dispatching_ || subtitle_loads_pending_ > 0) {
+  if (!events_.empty() || dispatching_ ||
+      external_subtitles_.HasPendingLoads()) {
     return false;
   }
   // Likewise a next item opening while the read waits for it: the clock

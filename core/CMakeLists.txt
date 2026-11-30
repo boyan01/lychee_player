@@ -54,6 +54,7 @@ set(LYCHEE_SOURCES
   src/pipeline/audio_renderer.cc
   src/pipeline/audio_renderer_algorithm.cc
   src/pipeline/audio_tap.cc
+  src/pipeline/external_subtitles.cc
   src/pipeline/live_demuxer.cc
   src/pipeline/live_timeline.cc
   src/pipeline/media_clock.cc

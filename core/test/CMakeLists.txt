@@ -11,6 +11,7 @@ add_executable(lychee_unittests
   cpu_frame_converter_test.cc
   data_source_test.cc
   error_test.cc
+  external_subtitles_test.cc
   decode_order_timestamps_test.cc
   frame_rate_estimator_test.cc
   frame_scaler_test.cc

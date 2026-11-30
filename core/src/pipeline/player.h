@@ -9,15 +9,14 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
-#include "media/data_source.h"
 #include "media/demuxer.h"
 #include "media/error.h"
 #include "pipeline/audio_renderer.h"
+#include "pipeline/external_subtitles.h"
 #include "pipeline/live_demuxer.h"
 #include "pipeline/media_clock.h"
 #include "pipeline/packet_history.h"
@@ -274,17 +273,6 @@ class Player {
     int64_t arg1;
   };
 
-  // Stream ids of AddSubtitle()'s tracks, past any container's.
-  static constexpr int kExternalSubtitleStream = 1 << 20;
-  static constexpr size_t kMaxSubtitleFileBytes = 16 << 20;
-  struct ExternalSubtitle {
-    // Holds the file's cues; it has no decoder.
-    std::unique_ptr<SubtitleRenderer> renderer;
-    std::string codec;
-    std::string language;
-    std::string title;
-  };
-
   // A requested stream per type; kUnchanged if none was requested.
   static constexpr int kUnchanged = -2;
   // Live track changes and flushes the caller asked for, per
@@ -363,14 +351,8 @@ class Player {
   // file the position, so that its zero is where the media starts; less
   // the subtitle delay.
   int64_t SubtitleTimeLocked(int64_t media_time) const;
-  // A thread per AddSubtitle() call.
-  void LoadSubtitle(int stream,
-                    const std::string& url,
-                    std::string language,
-                    std::string title,
-                    const std::string& encoding,
-                    const std::string& headers,
-                    bool select);
+  // Completion callback from ExternalSubtitleManager's worker threads.
+  void OnExternalSubtitleLoaded(ExternalSubtitleManager::LoadResult result);
   std::unique_ptr<SubtitleRenderer> CreateSubtitleRenderer(
       const StreamInfo& info);
   void EnableStreamsLocked();
@@ -539,18 +521,9 @@ class Player {
   // midway already has the cues read so far. The map itself does not
   // change in between, so the read thread uses it without the lock.
   std::map<int, std::unique_ptr<SubtitleRenderer>> subtitle_renderers_;
-  // AddSubtitle()'s tracks by stream id, under |mutex_|: they are added
-  // while the read thread runs, which never sees them.
-  std::map<int, ExternalSubtitle> external_subtitles_;
-  // Not reset by an open, so that a binding never takes the event of an
-  // earlier media's request for one of its own.
-  int next_external_subtitle_ = kExternalSubtitleStream;
-  // Under |mutex_|. AddSubtitle()'s threads, joined by StopPipeline(),
-  // how many are still loading, and the sources they read, which
-  // StopPipeline() interrupts.
-  std::vector<std::thread> subtitle_loads_;
-  int subtitle_loads_pending_ = 0;
-  std::set<DataSource*> subtitle_sources_;
+  // AddSubtitle()'s tracks, background load threads, and monotonic stream ids.
+  // Lock ordering: |mutex_| -> |external_subtitles_| internal mutex.
+  ExternalSubtitleManager external_subtitles_;
   // Input that cannot seek (not live): one per video and audio stream, from
   // Prepare() until StopPipeline(). A resync replays them in place of a
   // seek. Every one of those streams is read (in HLS, video only once
