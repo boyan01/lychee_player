@@ -1,13 +1,11 @@
 library;
 
+export 'src/audio_spectrum.dart' show audioSpectrum;
 export 'src/log.dart' show LycheeLog, LycheeLogLevel;
-export 'src/player.dart'
+export 'src/models.dart'
     show
-        audioSpectrum,
         LycheeErrorKind,
-        LycheePlayer,
         LycheePlayerState,
-        LycheePlayerStats,
         LycheePlayerValue,
         LycheeSeekableRange,
         LycheeSubtitlePicture,
@@ -15,5 +13,7 @@ export 'src/player.dart'
         LycheeTrackRole,
         LycheeTrackType,
         LycheeVariant;
+export 'src/player.dart' show LycheePlayer;
+export 'src/stats.dart' show LycheePlayerStats;
 export 'src/thumbnailer.dart' show LycheeThumbnailer;
 export 'src/video_view.dart' show LycheeSubtitleStyle, LycheeVideo;
