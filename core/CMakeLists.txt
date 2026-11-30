@@ -60,6 +60,7 @@ set(LYCHEE_SOURCES
   src/pipeline/packet_history.cc
   src/pipeline/packet_queue.cc
   src/pipeline/player.cc
+  src/pipeline/player_stats.cc
   src/pipeline/subtitle_renderer.cc
   src/pipeline/frame_rate_estimator.cc
   src/pipeline/thumbnailer.cc
