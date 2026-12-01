@@ -1,3 +1,27 @@
+## 2.0.0
+
+### Breaking
+
+* macOS, iOS, Android, and Windows builds no longer use or bundle FFmpeg;
+  playback on those platforms now uses platform-native decoders and the
+  built-in demuxers, HTTP clients, and subtitle decoders unconditionally.
+  Linux continues to use LGPL FFmpeg (VAAPI and software fallback).
+* Removed the `LYCHEE_WITH_FFMPEG` build option on Apple, Android, and
+  Windows, the Android `io.github.boyan01.lychee:lychee-ffmpeg` extension
+  artifact (`LycheeFFmpeg`), and the SwiftPM `FFmpeg` / `NoFFmpeg` package
+  traits (SwiftPM releases now ship a single `lychee.xcframework`).
+
+### Fixed
+
+* Windows: CPU and WARP video frame paths now convert frames directly to
+  RGBA cleanly and perform reliably even in Debug builds.
+* Apple: Software VideoToolbox sessions now recover after bad-data errors
+  instead of staying wedged, and untagged MPEG-2 / MPEG-4 streams preserve
+  container color metadata rather than VideoToolbox's guessed SD color
+  profile.
+* MP4: Fragmented MP4 sample end timestamps now compute exact rescaled
+  durations without rounding drift.
+
 ## 1.0.5
 
 ### Fixed
