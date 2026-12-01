@@ -18,7 +18,8 @@ TEST(LoopTimeline, UnloopedPtsMultiPassAndLoopEnd) {
 
   EXPECT_EQ(timeline.UnloopedPts(kNoTimestamp), kNoTimestamp);
   EXPECT_EQ(timeline.UnloopedPts(250 * kMs), 250 * kMs);
-  EXPECT_EQ(timeline.OffsetLocked(250 * kMs), 0);
+  EXPECT_EQ(timeline.FileTimeLocked(250 * kMs), 250 * kMs);
+  EXPECT_TRUE(timeline.IsFirstPass());
   EXPECT_EQ(timeline.CurrentPassOffset(), 0);
 
   // Container [0, 2000ms], trimmed loop span [20ms, 1980ms] (length 1960ms).
@@ -27,6 +28,7 @@ TEST(LoopTimeline, UnloopedPtsMultiPassAndLoopEnd) {
 
   // Wrap into pass 1 and pass 2.
   EXPECT_EQ(timeline.AdvanceLoopPassLocked(), 1);
+  EXPECT_TRUE(!timeline.IsFirstPass());
   EXPECT_EQ(timeline.CurrentPassOffset(), 1960 * kMs);
   EXPECT_EQ(timeline.NextPassBoundary(), 20 * kMs + 2 * (1960 * kMs));
 
@@ -43,17 +45,17 @@ TEST(LoopTimeline, UnloopedPtsMultiPassAndLoopEnd) {
   EXPECT_EQ(timeline.UnloopedPts(3940 * kMs), 20 * kMs);
   // Beyond pass 2 clamps to loops_ (2).
   EXPECT_EQ(timeline.UnloopedPts(9000 * kMs), 9000 * kMs - 2 * (1960 * kMs));
-  EXPECT_EQ(
-      timeline.PassCountForOffsetLocked(timeline.OffsetLocked(2500 * kMs)), 1);
-  EXPECT_EQ(
-      timeline.PassCountForOffsetLocked(timeline.OffsetLocked(4000 * kMs)), 2);
+  bool same_pass = false;
+  EXPECT_EQ(timeline.ResyncLoopsLocked(2500 * kMs, 2100 * kMs, &same_pass), 1);
+  EXPECT_TRUE(same_pass);
+  EXPECT_EQ(timeline.ResyncLoopsLocked(4000 * kMs, 2100 * kMs, &same_pass), 2);
+  EXPECT_TRUE(!same_pass);
 
   // Turning looping off while playing pass 1 ends playback at the end of pass 1
   // (3940ms), and timestamps at/past the end stay mapped to pass 1.
   const int64_t end =
       timeline.ApplyLoopEndLocked(/*looping=*/false, 2500 * kMs);
   EXPECT_EQ(end, 20 * kMs + 2 * (1960 * kMs));
-  EXPECT_EQ(timeline.loop_end(), end);
   EXPECT_EQ(timeline.UnloopedPts(end), end - 1960 * kMs);
   EXPECT_EQ(timeline.UnloopedPts(end + 500 * kMs),
             end + 500 * kMs - 1960 * kMs);
@@ -61,14 +63,12 @@ TEST(LoopTimeline, UnloopedPtsMultiPassAndLoopEnd) {
   // Turning looping back on clears loop_end_.
   EXPECT_EQ(timeline.ApplyLoopEndLocked(/*looping=*/true, 2500 * kMs),
             kNoTimestamp);
-  EXPECT_EQ(timeline.loop_end(), kNoTimestamp);
   EXPECT_EQ(timeline.UnloopedPts(end), 20 * kMs);
 
   // Turning looping off while already in the latest read pass (pass 2) sets no
   // early end.
   EXPECT_EQ(timeline.ApplyLoopEndLocked(/*looping=*/false, 4200 * kMs),
             kNoTimestamp);
-  EXPECT_EQ(timeline.loop_end(), kNoTimestamp);
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
@@ -148,22 +148,24 @@ TEST(LoopTimeline, GaplessJoinCrossCancelAndSeek) {
   const int64_t join_base = join_at - item2_start;
   timeline.BeginJoinLocked(join_at, join_base);
 
-  // Before CrossJoinLocked: OffsetLocked/UnloopedPts switch at join_at, while
-  // ItemOffsetLocked keeps item 1's base so position/duration switch together.
+  // Before CrossJoinLocked: FileTimeLocked/UnloopedPts switch at join_at,
+  // while ItemPositionLocked keeps item 1's base so position/duration switch
+  // together.
   EXPECT_EQ(timeline.UnloopedPts(900 * kMs), 900 * kMs);
   EXPECT_EQ(timeline.UnloopedPts(join_at), item2_start);
   EXPECT_EQ(timeline.UnloopedPts(join_at + 300 * kMs), item2_start + 300 * kMs);
-  EXPECT_EQ(timeline.OffsetLocked(join_at), join_base);
-  EXPECT_EQ(timeline.ItemOffsetLocked(join_at), 0);
+  EXPECT_EQ(timeline.FileTimeLocked(join_at), item2_start);
+  EXPECT_EQ(timeline.ItemPositionLocked(join_at, join_at, 0), join_at);
+  EXPECT_EQ(timeline.ItemElapsed(join_at, 0), join_at);
 
   // Packets of item 2 read before CrossJoinLocked record into spans_.
   timeline.RecordPacketSpan(0, item2_start + 10 * kMs, 480 * kMs);
 
   // Crossing promotes join_base to item_base_ and preserves item 2's spans_.
   timeline.CrossJoinLocked();
-  EXPECT_EQ(timeline.item_base(), join_base);
-  EXPECT_EQ(timeline.loops(), 0);
-  EXPECT_EQ(timeline.ItemOffsetLocked(join_at), join_base);
+  EXPECT_TRUE(timeline.IsFirstPass());
+  EXPECT_EQ(timeline.ItemElapsed(join_at, item2_start), 0);
+  EXPECT_EQ(timeline.ItemPositionLocked(join_at, join_at, item2_start), 0);
   EXPECT_EQ(timeline.UnloopedPts(join_at + 100 * kMs), item2_start + 100 * kMs);
 
   // Item 2 can now compute its own trimmed loop span from the spans recorded
@@ -185,12 +187,12 @@ TEST(LoopTimeline, GaplessJoinCrossCancelAndSeek) {
             join_base + 480 * kMs);
   EXPECT_EQ(timeline.SeekMediaOffset(/*resync=*/false, /*loops=*/0), 0);
   timeline.ApplySeekLocked(/*resync=*/true, /*loops=*/1);
-  EXPECT_EQ(timeline.item_base(), join_base);
-  EXPECT_EQ(timeline.loops(), 1);
+  EXPECT_TRUE(!timeline.IsFirstPass());
+  EXPECT_EQ(timeline.ItemElapsed(join_at, item2_start), 0);
 
   timeline.ApplySeekLocked(/*resync=*/false, /*loops=*/0);
-  EXPECT_EQ(timeline.item_base(), 0);
-  EXPECT_EQ(timeline.loops(), 0);
+  EXPECT_TRUE(timeline.IsFirstPass());
+  EXPECT_EQ(timeline.ItemElapsed(300 * kMs, 0), 300 * kMs);
   EXPECT_EQ(timeline.UnloopedPts(300 * kMs), 300 * kMs);
 
   // CancelJoinLocked clears the pending join and recorded spans.
@@ -207,11 +209,9 @@ TEST(LoopTimeline, GaplessJoinCrossCancelAndSeek) {
   timeline.SetLoopSpanLocked({20 * kMs, 900 * kMs});
   timeline.AdvanceLoopPassLocked();
   timeline.ResetLocked();
-  EXPECT_EQ(timeline.loops(), 0);
-  EXPECT_EQ(timeline.item_base(), 0);
-  EXPECT_EQ(timeline.loop_start(), 0);
-  EXPECT_EQ(timeline.loop_length(), 0);
-  EXPECT_EQ(timeline.loop_end(), kNoTimestamp);
+  EXPECT_TRUE(timeline.IsFirstPass());
+  EXPECT_EQ(timeline.CurrentPassOffset(), 0);
+  EXPECT_EQ(timeline.NextPassBoundary(), 0);
   EXPECT_EQ(timeline.UnloopedPts(1500 * kMs), 1500 * kMs);
 }
 

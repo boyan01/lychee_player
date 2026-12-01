@@ -103,12 +103,28 @@ int64_t LoopTimeline::OffsetLocked(int64_t media_time) const {
   return CurrentMapLocked().Offset(media_time);
 }
 
-int64_t LoopTimeline::ItemOffsetLocked(int64_t media_time) const {
-  // The item before a joined one has a single pass (JoinNext()).
-  return join_at_ != kNoTimestamp ? item_base_ : OffsetLocked(media_time);
+int64_t LoopTimeline::FileTimeLocked(int64_t media_time,
+                                     int64_t file_start) const {
+  return media_time - OffsetLocked(media_time) - file_start;
 }
 
-int64_t LoopTimeline::PassCountForOffsetLocked(int64_t offset) const {
+int64_t LoopTimeline::ItemPositionLocked(int64_t media_time,
+                                         int64_t reference_time,
+                                         int64_t file_start) const {
+  // The item before a joined one has a single pass (JoinNext()).
+  const int64_t offset =
+      join_at_ != kNoTimestamp ? item_base_ : OffsetLocked(reference_time);
+  return media_time - offset - file_start;
+}
+
+int64_t LoopTimeline::ResyncLoopsLocked(int64_t now,
+                                        int64_t redraw_pts,
+                                        bool* same_pass_as_redraw) const {
+  const int64_t offset = OffsetLocked(now);
+  if (same_pass_as_redraw) {
+    *same_pass_as_redraw =
+        redraw_pts != kNoTimestamp && OffsetLocked(redraw_pts) == offset;
+  }
   const int64_t passes = offset - item_base_;
   return passes ? passes / loop_length_ : 0;
 }

@@ -396,8 +396,7 @@ bool Player::SwitchSource(const std::string& url,
       if (video_renderer_ && !seek_pending_ && !seek_in_progress_) {
         const int64_t end = video_renderer_->shown_end();
         if (end != kNoTimestamp) {
-          shown_end =
-              end - timeline_.OffsetLocked(end) - media_info_.start_time;
+          shown_end = timeline_.FileTimeLocked(end, media_info_.start_time);
         }
       }
     }
@@ -565,7 +564,7 @@ bool Player::JoinNext() {
     // renderers set to end with its pass (ApplyLoopEndLocked()). This item
     // must seek for a seek before the next one starts to take it back.
     const bool may_join = next_ && !join_ && !looping_ && !live_ &&
-                          timeline_.loops() == 0 && media_info_.seekable &&
+                          timeline_.IsFirstPass() && media_info_.seekable &&
                           media_info_.duration != kNoTimestamp &&
                           media_info_.duration > 0 && !seek_pending_ &&
                           !track_request_.pending() && !quit_;
@@ -625,7 +624,7 @@ bool Player::JoinNext() {
     return false;
   }
   LOGI("the next item %s joins at %lld ms", item->url.c_str(),
-       Millis(join->at - media_info_.start_time - timeline_.item_base()));
+       Millis(timeline_.ItemElapsed(join->at, media_info_.start_time)));
   video_last_pts_ = std::max(video_last_pts_, join->at);
   audio_last_pts_ = std::max(audio_last_pts_, join->at);
   // The cap may have changed while the read thread owned |item|.
@@ -1471,7 +1470,7 @@ int64_t Player::PositionLocked() const {
   }
   const int64_t now = clock_.Now();
   int64_t position = std::max<int64_t>(
-      now - timeline_.ItemOffsetLocked(now) - media_info_.start_time, 0);
+      timeline_.ItemPositionLocked(now, now, media_info_.start_time), 0);
   if (media_info_.duration != kNoTimestamp) {
     position = std::min(position, media_info_.duration);
   }
@@ -1508,7 +1507,7 @@ int64_t Player::buffered_position() const {
     end = now;
   }
   // Read into the next pass or item: buffered to the end of this one.
-  end -= timeline_.ItemOffsetLocked(now) + media_info_.start_time;
+  end = timeline_.ItemPositionLocked(end, now, media_info_.start_time);
   if (media_info_.duration != kNoTimestamp) {
     end = std::min(end, media_info_.duration);
   }
@@ -1718,8 +1717,7 @@ uint64_t Player::SubtitleImagesKeyAtLocked(int64_t media_time) const {
 int64_t Player::SubtitleTimeLocked(int64_t media_time) const {
   // Subtitle packets keep the file's timeline, so every pass finds the
   // same cues.
-  int64_t time =
-      media_time - timeline_.OffsetLocked(media_time) - subtitle_delay_;
+  int64_t time = timeline_.FileTimeLocked(media_time) - subtitle_delay_;
   if (ExternalSubtitleManager::IsExternalStream(subtitle_stream_)) {
     time -= media_info_.start_time;
   }
@@ -1908,15 +1906,15 @@ void Player::Run(const std::string& url) {
           // A track change resumes where playback is.
           resync = true;
           const int64_t now = clock_.Now();
-          const int64_t offset = timeline_.OffsetLocked(now);
+          bool same_pass_as_redraw = false;
+          resync_loops = timeline_.ResyncLoopsLocked(
+              now, tracks.redraw_surface_pts, &same_pass_as_redraw);
           if (!play_when_ready_ && tracks.video == kUnchanged &&
-              tracks.redraw_surface_pts != kNoTimestamp &&
-              timeline_.OffsetLocked(tracks.redraw_surface_pts) == offset) {
+              same_pass_as_redraw) {
             redraw_surface_pts = tracks.redraw_surface_pts;
           }
-          resync_loops = timeline_.PassCountForOffsetLocked(offset);
           int64_t position = std::max<int64_t>(
-              now - offset - media_info_.start_time, 0);
+              timeline_.FileTimeLocked(now, media_info_.start_time), 0);
           if (media_info_.duration != kNoTimestamp) {
             position = std::min(position, media_info_.duration);
           }
@@ -2623,7 +2621,7 @@ void Player::ReadPacket() {
       std::lock_guard<std::mutex> lock(mutex_);
       if (!(join ? join->info : media_info_).seekable) {
         const int64_t now = clock_.Now();
-        ended_by = now - timeline_.OffsetLocked(now) - subtitle_delay_ -
+        ended_by = timeline_.FileTimeLocked(now) - subtitle_delay_ -
                    kUnseekableSubtitleHistory;
       }
     }
@@ -2659,7 +2657,7 @@ bool Player::WrapLoop() {
     }
     return false;
   }
-  if (timeline_.loops() == 0) {
+  if (timeline_.IsFirstPass()) {
     SetLoopSpan();
   }
   // Each pass lasts |loop_length_|: audio past it (encoder padding) is
@@ -2726,7 +2724,7 @@ void Player::RestoreSurfaceFrameLocked() {
   // still serve this position.
   if (LiveWindow window; LiveWindowLocked(&window)) {
     const int64_t position =
-        pts - timeline_.OffsetLocked(pts) - media_info_.start_time;
+        timeline_.FileTimeLocked(pts, media_info_.start_time);
     if (position < window.start || position > window.end) {
       return;
     }
@@ -2978,9 +2976,8 @@ void Player::UpdateStateLocked() {
         rebuffering_ = true;
         stats_.StartRebuffer(MonotonicMicros());
         const int64_t now = clock_.Now();
-        LOGI(
-            "rebuffering at %lld ms",
-            Millis(now - timeline_.OffsetLocked(now) - media_info_.start_time));
+        LOGI("rebuffering at %lld ms",
+             Millis(timeline_.FileTimeLocked(now, media_info_.start_time)));
         SetStateLocked(PlayerState::kBuffering);
       }
       break;
@@ -2996,7 +2993,7 @@ void Player::UpdateStateLocked() {
     const int64_t now = clock_.Now();
     LOGI("variant of %lld bit/s plays from %lld ms",
          static_cast<long long>(variants_[variant].bandwidth),
-         Millis(now - timeline_.OffsetLocked(now) - media_info_.start_time));
+         Millis(timeline_.FileTimeLocked(now, media_info_.start_time)));
     variant_logged_ = variant;
     PostEventLocked(PlayerEvent::kVariantChanged, variant);
   }

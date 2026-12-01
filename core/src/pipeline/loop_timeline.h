@@ -32,23 +32,6 @@ class LoopTimeline {
   // the tracks' own packet span is shorter (codec priming / encoder padding).
   static constexpr int64_t kMaxLoopTrim = 100 * kMicrosPerMilli;
 
-  // Snapshot of the timeline mapping published to |map_mutex_| for
-  // lock-free-of-Player::mutex_ frame pulls in UnloopedPts().
-  struct LoopMap {
-    int64_t base = 0;
-    int64_t loops = 0;
-    int64_t start = 0;
-    int64_t length = 0;
-    int64_t end = kNoTimestamp;
-    // From |join_at| on, media time is the joined item's file time plus
-    // |join_base|.
-    int64_t join_at = kNoTimestamp;
-    int64_t join_base = 0;
-
-    // Media time less the file time playing at |media_time|.
-    int64_t Offset(int64_t media_time) const;
-  };
-
   struct LoopSpan {
     int64_t start = 0;
     int64_t length = 0;
@@ -70,12 +53,8 @@ class LoopTimeline {
                            int video_stream,
                            int audio_stream) const;
 
-  // Read-thread (unlocked while running) or Player::mutex_-held accessors.
-  int64_t loops() const { return loops_; }
-  int64_t item_base() const { return item_base_; }
-  int64_t loop_start() const { return loop_start_; }
-  int64_t loop_length() const { return loop_length_; }
-  int64_t loop_end() const { return loop_end_; }
+  // Read-thread (unlocked while running) or Player::mutex_-held queries.
+  bool IsFirstPass() const { return loops_ == 0; }
 
   // Media time of the boundary ending the pass currently being read:
   // item_base_ + loop_start_ + (loops_ + 1) * loop_length_.
@@ -88,6 +67,12 @@ class LoopTimeline {
     return item_base_ + (loops_ ? loops_ * loop_length_ : 0);
   }
 
+  // Elapsed time on the current item's timeline (excluding pass wraps),
+  // relative to |file_start|.
+  int64_t ItemElapsed(int64_t media_time, int64_t file_start) const {
+    return media_time - file_start - item_base_;
+  }
+
   // Offset applied to a seek target on the media timeline. A resync stays in
   // the current item/pass; other seeks return to the file's timeline.
   int64_t SeekMediaOffset(bool resync, int64_t loops) const {
@@ -95,13 +80,19 @@ class LoopTimeline {
   }
 
   // Player::mutex_-held queries.
-  LoopMap CurrentMapLocked() const;
-  int64_t OffsetLocked(int64_t media_time) const;
-  // OffsetLocked() for the current item before any joined next item plays, so
-  // position, duration and tracks switch together at CrossJoinLocked().
-  int64_t ItemOffsetLocked(int64_t media_time) const;
-  // Number of completed loop passes implied by |offset| on the current item.
-  int64_t PassCountForOffsetLocked(int64_t offset) const;
+  // Maps |media_time| onto the file's timeline, relative to |file_start|.
+  int64_t FileTimeLocked(int64_t media_time, int64_t file_start = 0) const;
+  // Maps |media_time| relative to the item active at |reference_time| and
+  // |file_start|, keeping position, duration and tracks switching together
+  // until CrossJoinLocked().
+  int64_t ItemPositionLocked(int64_t media_time,
+                             int64_t reference_time,
+                             int64_t file_start) const;
+  // Returns the loop pass index at |now| for a track-change resync, and sets
+  // |*same_pass_as_redraw| when |redraw_pts| is in the same pass as |now|.
+  int64_t ResyncLoopsLocked(int64_t now,
+                            int64_t redraw_pts,
+                            bool* same_pass_as_redraw) const;
 
   // Player::mutex_-held state transitions; each republishes |published_map_|.
 
@@ -129,6 +120,23 @@ class LoopTimeline {
   void ApplySeekLocked(bool resync, int64_t loops);
 
  private:
+  // Snapshot of the timeline mapping published to |map_mutex_| for
+  // lock-free-of-Player::mutex_ frame pulls in UnloopedPts().
+  struct LoopMap {
+    int64_t base = 0;
+    int64_t loops = 0;
+    int64_t start = 0;
+    int64_t length = 0;
+    int64_t end = kNoTimestamp;
+    // From |join_at| on, media time is the joined item's file time plus
+    // |join_base|.
+    int64_t join_at = kNoTimestamp;
+    int64_t join_base = 0;
+
+    // Media time less the file time playing at |media_time|.
+    int64_t Offset(int64_t media_time) const;
+  };
+
   // Read thread only: the file time each video and audio stream's packets
   // span, over all reads since the open (or since BeginJoinLocked()).
   struct StreamSpan {
@@ -138,6 +146,8 @@ class LoopTimeline {
     bool open_end = false;
   };
 
+  LoopMap CurrentMapLocked() const;
+  int64_t OffsetLocked(int64_t media_time) const;
   void PublishMapLocked();
 
   int64_t loops_ = 0;
