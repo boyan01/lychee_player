@@ -47,21 +47,21 @@ set(LYCHEE_SOURCES
   src/base/time.cc
   src/base/url.cc
   src/assembly/factory.cc
-  src/media/annexb.cc
-  src/media/buffer_pool.cc
-  src/media/codec.cc
+  src/media/util/annexb.cc
+  src/media/util/buffer_pool.cc
+  src/media/util/codec.cc
   src/pipeline/video/decode_order_timestamps.cc
-  src/media/cpu_frame_converter.cc
-  src/media/merging_demuxer.cc
-  src/media/frame_scaler.cc
-  src/media/null_audio_sink.cc
-  src/media/pcm_audio_decoder.cc
-  src/media/pgs_subtitle_decoder.cc
-  src/media/resampler.cc
-  src/media/sidx.cc
+  src/backends/builtin/cpu_frame_converter.cc
+  src/backends/builtin/merging_demuxer.cc
+  src/media/util/frame_scaler.cc
+  src/backends/builtin/null_audio_sink.cc
+  src/backends/builtin/pcm_audio_decoder.cc
+  src/backends/builtin/pgs_subtitle_decoder.cc
+  src/media/util/resampler.cc
+  src/media/util/sidx.cc
   src/media/subtitle_decoder.cc
-  src/media/subtitle_file.cc
-  src/media/text_subtitle_decoder.cc
+  src/backends/builtin/subtitle_file.cc
+  src/backends/builtin/text_subtitle_decoder.cc
   src/pipeline/audio/audio_gain.cc
   src/pipeline/audio/audio_renderer.cc
   src/pipeline/audio/audio_renderer_algorithm.cc
@@ -93,77 +93,77 @@ endif()
 
 if(ANDROID)
   list(APPEND LYCHEE_SOURCES
-    src/backends/android/aes.cc
-    src/backends/android/subtitle_image.cc
-    src/backends/android/text_encoding.cc
-    src/backends/android/aaudio_sink.cc
-    src/backends/android/content_data_source.cc
-    src/backends/android/http_data_source.cc
-    src/backends/android/jvm.cc
-    src/backends/android/media_codec_audio_decoder.cc
-    src/backends/android/media_codec_video_decoder.cc
-    src/backends/android/surface_frame_reader.cc
+    src/backends/platform/android/aes.cc
+    src/backends/platform/android/subtitle_image.cc
+    src/backends/platform/android/text_encoding.cc
+    src/backends/platform/android/aaudio_sink.cc
+    src/backends/platform/android/content_data_source.cc
+    src/backends/platform/android/http_data_source.cc
+    src/backends/platform/android/jvm.cc
+    src/backends/platform/android/media_codec_audio_decoder.cc
+    src/backends/platform/android/media_codec_video_decoder.cc
+    src/backends/platform/android/surface_frame_reader.cc
     # Its SPS parser finds size changes for MediaCodec.
     src/assembly/data_source_factory.cc
-    src/media/elementary_stream.cc
+    src/media/util/elementary_stream.cc
     src/media/data_source.cc
     # DASH, HLS, MPEG-TS, Matroska and MP4 from files, content:// and http(s).
-    src/backends/dash/dash_demuxer.cc
-    src/backends/dash/mpd.cc
-    src/backends/dash/xml.cc
-    src/backends/hls/hls_demuxer.cc
-    src/backends/hls/hls_playlist.cc
-    src/backends/segmented/segment_reader.cc
-    src/backends/segmented/segmented_demuxer.cc
-    src/backends/segmented/segmented_playlist.cc
-    src/backends/matroska/ebml.cc
-    src/backends/matroska/matroska_demuxer.cc
-    src/backends/mp2t/ts_demuxer.cc
-    src/backends/mp2t/ts_parser.cc
-    src/backends/mp2t/ts_reader.cc
-    src/backends/mp4/mp4_demuxer.cc
-    src/backends/mp4/mp4_fragments.cc
-    src/backends/mp4/mp4_moov.cc
-    src/backends/mp4/mp4_subtitle.cc
-    src/backends/mp4/mp4_types.cc
+    src/backends/demuxers/dash/dash_demuxer.cc
+    src/backends/demuxers/dash/mpd.cc
+    src/backends/demuxers/dash/xml.cc
+    src/backends/demuxers/hls/hls_demuxer.cc
+    src/backends/demuxers/hls/hls_playlist.cc
+    src/backends/demuxers/segmented/segment_reader.cc
+    src/backends/demuxers/segmented/segmented_demuxer.cc
+    src/backends/demuxers/segmented/segmented_playlist.cc
+    src/backends/demuxers/matroska/ebml.cc
+    src/backends/demuxers/matroska/matroska_demuxer.cc
+    src/backends/demuxers/mp2t/ts_demuxer.cc
+    src/backends/demuxers/mp2t/ts_parser.cc
+    src/backends/demuxers/mp2t/ts_reader.cc
+    src/backends/demuxers/mp4/mp4_demuxer.cc
+    src/backends/demuxers/mp4/mp4_fragments.cc
+    src/backends/demuxers/mp4/mp4_moov.cc
+    src/backends/demuxers/mp4/mp4_subtitle.cc
+    src/backends/demuxers/mp4/mp4_types.cc
     src/assembly/probing_demuxer.cc
   )
 endif()
 
 if(WIN32)
   list(APPEND LYCHEE_SOURCES
-    src/backends/media_foundation/mf_common.cc
-    src/backends/media_foundation/mf_video_decoder.cc
-    src/backends/media_foundation/mf_audio_decoder.cc
-    src/backends/media_foundation/mf_asf_demuxer.cc
-    src/backends/windows/subtitle_image.cc
-    src/backends/windows/text_encoding.cc
-    src/backends/windows/d3d11_video_processor.cc
-    src/backends/windows/http_data_source.cc
-    src/backends/windows/wasapi_sink.cc
+    src/backends/platform/windows/media_foundation/mf_common.cc
+    src/backends/platform/windows/media_foundation/mf_video_decoder.cc
+    src/backends/platform/windows/media_foundation/mf_audio_decoder.cc
+    src/backends/platform/windows/media_foundation/mf_asf_demuxer.cc
+    src/backends/platform/windows/subtitle_image.cc
+    src/backends/platform/windows/text_encoding.cc
+    src/backends/platform/windows/d3d11_video_processor.cc
+    src/backends/platform/windows/http_data_source.cc
+    src/backends/platform/windows/wasapi_sink.cc
     # Files and http(s) (WinHTTP).
     src/assembly/data_source_factory.cc
     src/media/data_source.cc
     # DASH, HLS, MPEG-TS, Matroska/WebM and MP4 from files and http(s).
-    src/backends/dash/dash_demuxer.cc
-    src/backends/dash/mpd.cc
-    src/backends/dash/xml.cc
-    src/backends/hls/hls_demuxer.cc
-    src/backends/hls/hls_playlist.cc
-    src/backends/segmented/segment_reader.cc
-    src/backends/segmented/segmented_demuxer.cc
-    src/backends/segmented/segmented_playlist.cc
-    src/backends/matroska/ebml.cc
-    src/backends/matroska/matroska_demuxer.cc
-    src/media/elementary_stream.cc
-    src/backends/mp2t/ts_demuxer.cc
-    src/backends/mp2t/ts_parser.cc
-    src/backends/mp2t/ts_reader.cc
-    src/backends/mp4/mp4_demuxer.cc
-    src/backends/mp4/mp4_fragments.cc
-    src/backends/mp4/mp4_moov.cc
-    src/backends/mp4/mp4_subtitle.cc
-    src/backends/mp4/mp4_types.cc
+    src/backends/demuxers/dash/dash_demuxer.cc
+    src/backends/demuxers/dash/mpd.cc
+    src/backends/demuxers/dash/xml.cc
+    src/backends/demuxers/hls/hls_demuxer.cc
+    src/backends/demuxers/hls/hls_playlist.cc
+    src/backends/demuxers/segmented/segment_reader.cc
+    src/backends/demuxers/segmented/segmented_demuxer.cc
+    src/backends/demuxers/segmented/segmented_playlist.cc
+    src/backends/demuxers/matroska/ebml.cc
+    src/backends/demuxers/matroska/matroska_demuxer.cc
+    src/media/util/elementary_stream.cc
+    src/backends/demuxers/mp2t/ts_demuxer.cc
+    src/backends/demuxers/mp2t/ts_parser.cc
+    src/backends/demuxers/mp2t/ts_reader.cc
+    src/backends/demuxers/mp4/mp4_demuxer.cc
+    src/backends/demuxers/mp4/mp4_fragments.cc
+    src/backends/demuxers/mp4/mp4_moov.cc
+    src/backends/demuxers/mp4/mp4_subtitle.cc
+    src/backends/demuxers/mp4/mp4_types.cc
     src/assembly/probing_demuxer.cc
   )
 endif()
@@ -175,76 +175,76 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
   list(APPEND LYCHEE_SOURCES
     src/assembly/data_source_factory.cc
     src/assembly/probing_demuxer.cc
-    src/backends/dash/dash_demuxer.cc
-    src/backends/dash/mpd.cc
-    src/backends/dash/xml.cc
-    src/backends/ffmpeg/ffmpeg_audio_decoder.cc
-    src/backends/ffmpeg/ffmpeg_common.cc
-    src/backends/ffmpeg/ffmpeg_data_source.cc
-    src/backends/ffmpeg/ffmpeg_demuxer.cc
-    src/backends/ffmpeg/ffmpeg_subtitle_decoder.cc
-    src/backends/ffmpeg/ffmpeg_video_decoder.cc
-    src/backends/hls/hls_demuxer.cc
-    src/backends/hls/hls_playlist.cc
-    src/backends/segmented/segment_reader.cc
-    src/backends/segmented/segmented_demuxer.cc
-    src/backends/segmented/segmented_playlist.cc
-    src/backends/iconv/text_encoding.cc
-    src/backends/linux/pulse_audio_sink.cc
-    src/backends/linux/subtitle_image.cc
-    src/backends/matroska/ebml.cc
-    src/backends/matroska/matroska_demuxer.cc
-    src/backends/mp2t/ts_demuxer.cc
-    src/backends/mp2t/ts_parser.cc
-    src/backends/mp2t/ts_reader.cc
-    src/backends/mp4/mp4_demuxer.cc
-    src/backends/mp4/mp4_fragments.cc
-    src/backends/mp4/mp4_moov.cc
-    src/backends/mp4/mp4_subtitle.cc
-    src/backends/mp4/mp4_types.cc
+    src/backends/demuxers/dash/dash_demuxer.cc
+    src/backends/demuxers/dash/mpd.cc
+    src/backends/demuxers/dash/xml.cc
+    src/backends/platform/ffmpeg/ffmpeg_audio_decoder.cc
+    src/backends/platform/ffmpeg/ffmpeg_common.cc
+    src/backends/platform/ffmpeg/ffmpeg_data_source.cc
+    src/backends/platform/ffmpeg/ffmpeg_demuxer.cc
+    src/backends/platform/ffmpeg/ffmpeg_subtitle_decoder.cc
+    src/backends/platform/ffmpeg/ffmpeg_video_decoder.cc
+    src/backends/demuxers/hls/hls_demuxer.cc
+    src/backends/demuxers/hls/hls_playlist.cc
+    src/backends/demuxers/segmented/segment_reader.cc
+    src/backends/demuxers/segmented/segmented_demuxer.cc
+    src/backends/demuxers/segmented/segmented_playlist.cc
+    src/backends/platform/iconv/text_encoding.cc
+    src/backends/platform/linux/pulse_audio_sink.cc
+    src/backends/platform/linux/subtitle_image.cc
+    src/backends/demuxers/matroska/ebml.cc
+    src/backends/demuxers/matroska/matroska_demuxer.cc
+    src/backends/demuxers/mp2t/ts_demuxer.cc
+    src/backends/demuxers/mp2t/ts_parser.cc
+    src/backends/demuxers/mp2t/ts_reader.cc
+    src/backends/demuxers/mp4/mp4_demuxer.cc
+    src/backends/demuxers/mp4/mp4_fragments.cc
+    src/backends/demuxers/mp4/mp4_moov.cc
+    src/backends/demuxers/mp4/mp4_subtitle.cc
+    src/backends/demuxers/mp4/mp4_types.cc
     src/media/data_source.cc
-    src/media/elementary_stream.cc
+    src/media/util/elementary_stream.cc
   )
 endif()
 
 if(APPLE)
   list(APPEND LYCHEE_SOURCES
-    src/backends/apple/at_audio_decoder.cc
-    src/backends/apple/subtitle_image.cc
-    src/backends/iconv/text_encoding.cc
-    src/backends/apple/apple_frame_converter.cc
-    src/backends/apple/core_audio_sink.cc
-    src/backends/apple/http_data_source.mm
-    src/backends/apple/pixel_buffer.cc
-    src/backends/apple/vt_video_decoder.cc
+    src/backends/platform/apple/at_audio_decoder.cc
+    src/backends/platform/apple/subtitle_image.cc
+    src/backends/platform/iconv/text_encoding.cc
+    src/backends/platform/apple/apple_frame_converter.cc
+    src/backends/platform/apple/core_audio_sink.cc
+    src/backends/platform/apple/http_data_source.mm
+    src/backends/platform/apple/pixel_buffer.cc
+    src/backends/platform/apple/vt_video_decoder.cc
     # Files and http(s).
     src/assembly/data_source_factory.cc
     src/media/data_source.cc
     # DASH, HLS, MPEG-TS, Matroska/WebM and MP4 (also fragmented) from
     # files and http(s).
-    src/backends/dash/dash_demuxer.cc
-    src/backends/dash/mpd.cc
-    src/backends/dash/xml.cc
-    src/backends/hls/hls_demuxer.cc
-    src/backends/hls/hls_playlist.cc
-    src/backends/segmented/segment_reader.cc
-    src/backends/segmented/segmented_demuxer.cc
-    src/backends/segmented/segmented_playlist.cc
-    src/backends/matroska/ebml.cc
-    src/backends/matroska/matroska_demuxer.cc
-    src/media/elementary_stream.cc
-    src/backends/mp2t/ts_demuxer.cc
-    src/backends/mp2t/ts_parser.cc
-    src/backends/mp2t/ts_reader.cc
-    src/backends/mp4/mp4_demuxer.cc
-    src/backends/mp4/mp4_fragments.cc
-    src/backends/mp4/mp4_moov.cc
-    src/backends/mp4/mp4_subtitle.cc
-    src/backends/mp4/mp4_types.cc
+    src/backends/demuxers/dash/dash_demuxer.cc
+    src/backends/demuxers/dash/mpd.cc
+    src/backends/demuxers/dash/xml.cc
+    src/backends/demuxers/hls/hls_demuxer.cc
+    src/backends/demuxers/hls/hls_playlist.cc
+    src/backends/demuxers/segmented/segment_reader.cc
+    src/backends/demuxers/segmented/segmented_demuxer.cc
+    src/backends/demuxers/segmented/segmented_playlist.cc
+    src/backends/demuxers/matroska/ebml.cc
+    src/backends/demuxers/matroska/matroska_demuxer.cc
+    src/media/util/elementary_stream.cc
+    src/backends/demuxers/mp2t/ts_demuxer.cc
+    src/backends/demuxers/mp2t/ts_parser.cc
+    src/backends/demuxers/mp2t/ts_reader.cc
+    src/backends/demuxers/mp4/mp4_demuxer.cc
+    src/backends/demuxers/mp4/mp4_fragments.cc
+    src/backends/demuxers/mp4/mp4_moov.cc
+    src/backends/demuxers/mp4/mp4_subtitle.cc
+    src/backends/demuxers/mp4/mp4_types.cc
     src/assembly/probing_demuxer.cc
   )
   if(IOS)
-    list(APPEND LYCHEE_SOURCES src/backends/apple/audio_session.mm)
+    list(APPEND LYCHEE_SOURCES src/backends/platform/apple/audio_session.mm)
   endif()
 endif()
 
@@ -252,14 +252,14 @@ endif()
 # available to parser tests in Linux FFmpeg builds too.
 if(APPLE OR WIN32 OR ANDROID OR (UNIX AND NOT APPLE AND NOT ANDROID))
   list(APPEND LYCHEE_SOURCES
-    src/backends/audio/mp3_demuxer.cc
-    src/backends/audio/flac_demuxer.cc
-    src/backends/audio/wav_demuxer.cc
-    src/backends/audio/adts_demuxer.cc
-    src/backends/audio/ogg_demuxer.cc
-    src/backends/flv/flv_demuxer.cc
-    src/backends/avi/avi_demuxer.cc
-    src/backends/mpegps/ps_demuxer.cc
+    src/backends/demuxers/audio/mp3_demuxer.cc
+    src/backends/demuxers/audio/flac_demuxer.cc
+    src/backends/demuxers/audio/wav_demuxer.cc
+    src/backends/demuxers/audio/adts_demuxer.cc
+    src/backends/demuxers/audio/ogg_demuxer.cc
+    src/backends/demuxers/flv/flv_demuxer.cc
+    src/backends/demuxers/avi/avi_demuxer.cc
+    src/backends/demuxers/mpegps/ps_demuxer.cc
   )
 endif()
 
@@ -305,11 +305,11 @@ if(APPLE)
     iconv
   )
   if(IOS)
-    set_source_files_properties(src/backends/apple/audio_session.mm
+    set_source_files_properties(src/backends/platform/apple/audio_session.mm
       PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(lychee PRIVATE "-framework AVFAudio")
   endif()
-  set_source_files_properties(src/backends/apple/http_data_source.mm
+  set_source_files_properties(src/backends/platform/apple/http_data_source.mm
     PROPERTIES COMPILE_OPTIONS -fobjc-arc)
   target_link_libraries(lychee PRIVATE "-framework Foundation")
 endif()

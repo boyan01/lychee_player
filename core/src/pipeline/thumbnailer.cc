@@ -9,8 +9,8 @@
 #include "base/log.h"
 #include "base/time.h"
 #include "media/factory.h"
-#include "media/frame_scaler.h"
 #include "media/surface_frame_reader.h"
+#include "media/util/frame_scaler.h"
 #include "media/video_device.h"
 
 namespace lychee {

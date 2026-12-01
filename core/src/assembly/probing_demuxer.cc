@@ -7,25 +7,25 @@
 #include <iterator>
 #include <utility>
 
-#include "backends/audio/adts_demuxer.h"
-#include "backends/audio/flac_demuxer.h"
-#include "backends/audio/mp3_demuxer.h"
-#include "backends/audio/ogg_demuxer.h"
-#include "backends/audio/wav_demuxer.h"
-#include "backends/avi/avi_demuxer.h"
-#include "backends/dash/dash_demuxer.h"
-#include "backends/flv/flv_demuxer.h"
-#include "backends/hls/hls_demuxer.h"
-#include "backends/matroska/matroska_demuxer.h"
-#include "backends/mp2t/ts_demuxer.h"
-#include "backends/mp2t/ts_reader.h"
-#include "backends/mp4/mp4_demuxer.h"
-#include "backends/mpegps/ps_demuxer.h"
+#include "backends/demuxers/audio/adts_demuxer.h"
+#include "backends/demuxers/audio/flac_demuxer.h"
+#include "backends/demuxers/audio/mp3_demuxer.h"
+#include "backends/demuxers/audio/ogg_demuxer.h"
+#include "backends/demuxers/audio/wav_demuxer.h"
+#include "backends/demuxers/avi/avi_demuxer.h"
+#include "backends/demuxers/dash/dash_demuxer.h"
+#include "backends/demuxers/flv/flv_demuxer.h"
+#include "backends/demuxers/hls/hls_demuxer.h"
+#include "backends/demuxers/matroska/matroska_demuxer.h"
+#include "backends/demuxers/mp2t/ts_demuxer.h"
+#include "backends/demuxers/mp2t/ts_reader.h"
+#include "backends/demuxers/mp4/mp4_demuxer.h"
+#include "backends/demuxers/mpegps/ps_demuxer.h"
 #include "base/log.h"
 #include "media/data_source.h"
 #include "media/error.h"
 #if defined(_WIN32)
-#include "backends/media_foundation/mf_asf_demuxer.h"
+#include "backends/platform/windows/media_foundation/mf_asf_demuxer.h"
 #endif
 
 namespace lychee {

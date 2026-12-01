@@ -1,6 +1,6 @@
-#include "backends/avi/avi_demuxer.h"
-#include "backends/flv/flv_demuxer.h"
-#include "backends/mpegps/ps_demuxer.h"
+#include "backends/demuxers/avi/avi_demuxer.h"
+#include "backends/demuxers/flv/flv_demuxer.h"
+#include "backends/demuxers/mpegps/ps_demuxer.h"
 #include "test.h"
 
 #include <algorithm>

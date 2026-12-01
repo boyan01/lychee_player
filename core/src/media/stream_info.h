@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "base/time.h"
-#include "media/codec.h"
+#include "media/util/codec.h"
 
 namespace lychee {
 

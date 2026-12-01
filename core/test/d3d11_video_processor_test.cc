@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <vector>
 
-#include "backends/windows/d3d11_video_processor.h"
+#include "backends/platform/windows/d3d11_video_processor.h"
 #include "test.h"
 
 namespace lychee {

@@ -1,5 +1,5 @@
 // Run on a Clang host with tool/aaudio_sink_check.sh ANDROID_NDK.
-#include "backends/android/aaudio_sink.h"
+#include "backends/platform/android/aaudio_sink.h"
 
 #include <atomic>
 #include <chrono>

@@ -3,9 +3,9 @@
 #include <string>
 #include <vector>
 
-#include "backends/dash/dash_demuxer.h"
-#include "backends/dash/mpd.h"
-#include "backends/dash/xml.h"
+#include "backends/demuxers/dash/dash_demuxer.h"
+#include "backends/demuxers/dash/mpd.h"
+#include "backends/demuxers/dash/xml.h"
 #include "test.h"
 
 // The harness has only EXPECT_*; these stop the test where going on

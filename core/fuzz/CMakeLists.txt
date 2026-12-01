@@ -21,46 +21,46 @@ add_compile_options(
 
 set(_src "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 add_library(lychee_parsers STATIC
-  ${_src}/backends/audio/mp3_demuxer.cc
-  ${_src}/backends/audio/flac_demuxer.cc
-  ${_src}/backends/audio/wav_demuxer.cc
-  ${_src}/backends/audio/adts_demuxer.cc
-  ${_src}/backends/audio/ogg_demuxer.cc
-  ${_src}/backends/mpegps/ps_demuxer.cc
-  ${_src}/backends/avi/avi_demuxer.cc
-  ${_src}/backends/flv/flv_demuxer.cc
-  ${_src}/backends/dash/dash_demuxer.cc
-  ${_src}/backends/dash/mpd.cc
-  ${_src}/backends/dash/xml.cc
-  ${_src}/backends/hls/hls_demuxer.cc
-  ${_src}/backends/hls/hls_playlist.cc
-  ${_src}/backends/segmented/segment_reader.cc
-  ${_src}/backends/segmented/segmented_demuxer.cc
-  ${_src}/backends/segmented/segmented_playlist.cc
-  ${_src}/backends/matroska/ebml.cc
-  ${_src}/backends/matroska/matroska_demuxer.cc
-  ${_src}/backends/mp2t/ts_demuxer.cc
-  ${_src}/backends/mp2t/ts_parser.cc
-  ${_src}/backends/mp2t/ts_reader.cc
-  ${_src}/backends/mp4/mp4_demuxer.cc
-  ${_src}/backends/mp4/mp4_fragments.cc
-  ${_src}/backends/mp4/mp4_moov.cc
-  ${_src}/backends/mp4/mp4_subtitle.cc
-  ${_src}/backends/mp4/mp4_types.cc
+  ${_src}/backends/demuxers/audio/mp3_demuxer.cc
+  ${_src}/backends/demuxers/audio/flac_demuxer.cc
+  ${_src}/backends/demuxers/audio/wav_demuxer.cc
+  ${_src}/backends/demuxers/audio/adts_demuxer.cc
+  ${_src}/backends/demuxers/audio/ogg_demuxer.cc
+  ${_src}/backends/demuxers/mpegps/ps_demuxer.cc
+  ${_src}/backends/demuxers/avi/avi_demuxer.cc
+  ${_src}/backends/demuxers/flv/flv_demuxer.cc
+  ${_src}/backends/demuxers/dash/dash_demuxer.cc
+  ${_src}/backends/demuxers/dash/mpd.cc
+  ${_src}/backends/demuxers/dash/xml.cc
+  ${_src}/backends/demuxers/hls/hls_demuxer.cc
+  ${_src}/backends/demuxers/hls/hls_playlist.cc
+  ${_src}/backends/demuxers/segmented/segment_reader.cc
+  ${_src}/backends/demuxers/segmented/segmented_demuxer.cc
+  ${_src}/backends/demuxers/segmented/segmented_playlist.cc
+  ${_src}/backends/demuxers/matroska/ebml.cc
+  ${_src}/backends/demuxers/matroska/matroska_demuxer.cc
+  ${_src}/backends/demuxers/mp2t/ts_demuxer.cc
+  ${_src}/backends/demuxers/mp2t/ts_parser.cc
+  ${_src}/backends/demuxers/mp2t/ts_reader.cc
+  ${_src}/backends/demuxers/mp4/mp4_demuxer.cc
+  ${_src}/backends/demuxers/mp4/mp4_fragments.cc
+  ${_src}/backends/demuxers/mp4/mp4_moov.cc
+  ${_src}/backends/demuxers/mp4/mp4_subtitle.cc
+  ${_src}/backends/demuxers/mp4/mp4_types.cc
   ${_src}/base/crypto.cc
   ${_src}/base/log.cc
   ${_src}/base/time.cc
   ${_src}/base/url.cc
   ${_src}/assembly/data_source_factory.cc
-  ${_src}/media/annexb.cc
-  ${_src}/media/codec.cc
+  ${_src}/media/util/annexb.cc
+  ${_src}/media/util/codec.cc
   ${_src}/media/data_source.cc
-  ${_src}/media/elementary_stream.cc
-  ${_src}/media/pgs_subtitle_decoder.cc
-  ${_src}/media/sidx.cc
+  ${_src}/media/util/elementary_stream.cc
+  ${_src}/backends/builtin/pgs_subtitle_decoder.cc
+  ${_src}/media/util/sidx.cc
   ${_src}/media/subtitle_decoder.cc
-  ${_src}/media/subtitle_file.cc
-  ${_src}/media/text_subtitle_decoder.cc
+  ${_src}/backends/builtin/subtitle_file.cc
+  ${_src}/backends/builtin/text_subtitle_decoder.cc
 )
 target_include_directories(lychee_parsers PUBLIC ${_src} ../include)
 target_compile_features(lychee_parsers PUBLIC cxx_std_20)
@@ -68,18 +68,18 @@ target_compile_definitions(lychee_parsers PRIVATE LYCHEE_IMPLEMENTATION=1)
 find_package(Threads REQUIRED)
 target_link_libraries(lychee_parsers PUBLIC Threads::Threads)
 # Subtitle files in legacy encodings.
-target_sources(lychee_parsers PRIVATE ${_src}/backends/iconv/text_encoding.cc)
+target_sources(lychee_parsers PRIVATE ${_src}/backends/platform/iconv/text_encoding.cc)
 if(APPLE)
   # OpenDataSource() reaches the NSURLSession client for http(s).
   enable_language(OBJCXX)
-  target_sources(lychee_parsers PRIVATE ${_src}/backends/apple/http_data_source.mm)
-  set_source_files_properties(${_src}/backends/apple/http_data_source.mm
+  target_sources(lychee_parsers PRIVATE ${_src}/backends/platform/apple/http_data_source.mm)
+  set_source_files_properties(${_src}/backends/platform/apple/http_data_source.mm
     PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-  target_sources(lychee_parsers PRIVATE ${_src}/backends/apple/subtitle_image.cc)
+  target_sources(lychee_parsers PRIVATE ${_src}/backends/platform/apple/subtitle_image.cc)
   target_link_libraries(lychee_parsers PUBLIC "-framework Foundation" "-framework ImageIO" "-framework CoreGraphics" "-framework Accelerate" iconv)
 else()
   find_package(PNG REQUIRED)
-  target_sources(lychee_parsers PRIVATE ${_src}/backends/linux/subtitle_image.cc)
+  target_sources(lychee_parsers PRIVATE ${_src}/backends/platform/linux/subtitle_image.cc)
   target_link_libraries(lychee_parsers PUBLIC PNG::PNG)
 endif()
 

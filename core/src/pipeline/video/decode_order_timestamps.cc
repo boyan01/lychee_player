@@ -5,7 +5,7 @@
 #include <utility>
 
 #include "base/log.h"
-#include "media/bit_reader.h"
+#include "media/util/bit_reader.h"
 
 namespace lychee {
 

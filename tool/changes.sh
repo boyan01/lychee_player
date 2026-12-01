@@ -86,19 +86,17 @@ while IFS= read -r f; do
     .github/workflows/*) mark packaging ;;
     core/include/lychee/lychee.h) mark core threads abi rust apple android flutter ;;
     core/src/pipeline/* | core/src/api/* | core/src/base/*) mark core threads ;;
-    core/src/backends/mp4/* | core/src/backends/matroska/* | core/src/backends/mp2t/* | \
-      core/src/backends/hls/* | core/src/backends/dash/* | core/src/backends/segmented/* | \
-      core/src/backends/audio/* | core/src/backends/flv/* | \
-      core/src/backends/legacy/* | core/src/backends/avi/* | core/src/backends/mpegps/* | \
-      core/src/assembly/probing_demuxer.* | \
-      core/src/media/text_subtitle_decoder.* | core/src/media/annexb.* | core/fuzz/* | tool/fuzz.sh)
+    core/src/backends/demuxers/* | core/src/backends/builtin/pgs_subtitle_decoder.* | \
+      core/src/backends/builtin/subtitle_file.* | core/src/backends/builtin/text_subtitle_decoder.* | \
+      core/src/assembly/probing_demuxer.* | core/src/media/util/annexb.* | \
+      core/src/media/util/sidx.* | core/fuzz/* | tool/fuzz.sh)
       mark core parsers ;;
-    core/src/backends/apple/*) mark core apple ;;
-    core/src/backends/android/*) mark core android ;;
-    core/src/backends/windows/* | core/src/backends/media_foundation/*) mark core windows ;;
-    core/src/backends/linux/*) mark core linux ;;
+    core/src/backends/platform/apple/*) mark core apple ;;
+    core/src/backends/platform/android/*) mark core android ;;
+    core/src/backends/platform/windows/*) mark core windows ;;
+    core/src/backends/platform/linux/*) mark core linux ;;
     # The factory picks backends per platform.
-    core/src/backends/ffmpeg/*) mark core linux ;;
+    core/src/backends/platform/ffmpeg/*) mark core linux ;;
     core/src/assembly/*) mark core parsers apple android windows linux ;;
     tool/abi_check.py) mark abi ;;
     tool/android_check.sh | \

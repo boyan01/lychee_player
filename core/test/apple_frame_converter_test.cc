@@ -1,7 +1,7 @@
 #if defined(__APPLE__)
 
-#include "backends/apple/apple_frame_converter.h"
-#include "backends/apple/pixel_buffer.h"
+#include "backends/platform/apple/apple_frame_converter.h"
+#include "backends/platform/apple/pixel_buffer.h"
 
 #include <CoreVideo/CoreVideo.h>
 

@@ -6,14 +6,14 @@
 #include "media/error.h"
 
 #if defined(__APPLE__)
-#include "backends/apple/http_data_source.h"
+#include "backends/platform/apple/http_data_source.h"
 #elif defined(__ANDROID__)
-#include "backends/android/content_data_source.h"
-#include "backends/android/http_data_source.h"
+#include "backends/platform/android/content_data_source.h"
+#include "backends/platform/android/http_data_source.h"
 #elif defined(_WIN32)
-#include "backends/windows/http_data_source.h"
+#include "backends/platform/windows/http_data_source.h"
 #elif defined(__linux__) && defined(LYCHEE_WITH_FFMPEG)
-#include "backends/ffmpeg/ffmpeg_data_source.h"
+#include "backends/platform/ffmpeg/ffmpeg_data_source.h"
 #endif
 
 namespace lychee {

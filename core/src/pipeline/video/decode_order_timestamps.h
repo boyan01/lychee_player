@@ -8,9 +8,9 @@
 #include <memory>
 #include <vector>
 
-#include "media/annexb.h"
 #include "media/encoded_packet.h"
 #include "media/stream_info.h"
+#include "media/util/annexb.h"
 
 namespace lychee {
 

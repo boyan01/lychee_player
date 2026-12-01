@@ -4,11 +4,11 @@
 #include <random>
 #include <vector>
 
-#include "backends/mp2t/ts_demuxer.h"
-#include "backends/mp2t/ts_parser.h"
-#include "backends/mp2t/ts_reader.h"
-#include "media/annexb.h"
-#include "media/elementary_stream.h"
+#include "backends/demuxers/mp2t/ts_demuxer.h"
+#include "backends/demuxers/mp2t/ts_parser.h"
+#include "backends/demuxers/mp2t/ts_reader.h"
+#include "media/util/annexb.h"
+#include "media/util/elementary_stream.h"
 #include "test.h"
 
 namespace lychee {

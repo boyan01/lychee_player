@@ -1,4 +1,4 @@
-#include "media/frame_scaler.h"
+#include "media/util/frame_scaler.h"
 
 #include <cstdint>
 #include <vector>

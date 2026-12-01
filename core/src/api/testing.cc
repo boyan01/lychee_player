@@ -6,10 +6,10 @@
 #include <vector>
 
 #include "api/c_api_internal.h"
+#include "backends/builtin/null_audio_sink.h"
 #include "base/time.h"
-#include "media/annexb.h"
 #include "media/factory.h"
-#include "media/null_audio_sink.h"
+#include "media/util/annexb.h"
 #include "pipeline/audio/audio_renderer.h"
 #include "pipeline/player/player.h"
 #include "pipeline/video/video_renderer.h"

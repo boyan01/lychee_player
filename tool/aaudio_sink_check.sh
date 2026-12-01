@@ -24,6 +24,6 @@ cd "$root"
 "${CXX:-clang++}" -std=c++20 -pthread -Wall -Wextra -Werror \
   '-D__INTRODUCED_IN(x)=' -isystem "$scratch" -Icore/src \
   core/test/main.cc core/test/aaudio_sink_test.cc \
-  core/src/backends/android/aaudio_sink.cc core/src/base/{log,time}.cc \
+  core/src/backends/platform/android/aaudio_sink.cc core/src/base/{log,time}.cc \
   -o "$scratch/aaudio_sink_test"
 "$scratch/aaudio_sink_test"

@@ -2,49 +2,49 @@
 
 #include <atomic>
 
+#include "backends/builtin/cpu_frame_converter.h"
+#include "backends/builtin/merging_demuxer.h"
+#include "backends/builtin/null_audio_sink.h"
+#include "backends/builtin/pcm_audio_decoder.h"
 #include "base/time.h"
-#include "media/cpu_frame_converter.h"
-#include "media/merging_demuxer.h"
-#include "media/null_audio_sink.h"
-#include "media/pcm_audio_decoder.h"
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 
 #include "assembly/probing_demuxer.h"
-#include "backends/apple/apple_frame_converter.h"
-#include "backends/apple/at_audio_decoder.h"
-#include "backends/apple/core_audio_sink.h"
-#include "backends/apple/vt_video_decoder.h"
-#include "media/pgs_subtitle_decoder.h"
-#include "media/text_subtitle_decoder.h"
+#include "backends/builtin/pgs_subtitle_decoder.h"
+#include "backends/builtin/text_subtitle_decoder.h"
+#include "backends/platform/apple/apple_frame_converter.h"
+#include "backends/platform/apple/at_audio_decoder.h"
+#include "backends/platform/apple/core_audio_sink.h"
+#include "backends/platform/apple/vt_video_decoder.h"
 #elif defined(__ANDROID__)
 #include <android/native_window.h>
 
 #include "assembly/probing_demuxer.h"
-#include "backends/android/aaudio_sink.h"
-#include "backends/android/media_codec_audio_decoder.h"
-#include "backends/android/media_codec_video_decoder.h"
-#include "media/pgs_subtitle_decoder.h"
-#include "media/text_subtitle_decoder.h"
+#include "backends/builtin/pgs_subtitle_decoder.h"
+#include "backends/builtin/text_subtitle_decoder.h"
+#include "backends/platform/android/aaudio_sink.h"
+#include "backends/platform/android/media_codec_audio_decoder.h"
+#include "backends/platform/android/media_codec_video_decoder.h"
 #elif defined(_WIN32)
 #include <unknwn.h>
 
 #include "assembly/probing_demuxer.h"
-#include "backends/media_foundation/mf_audio_decoder.h"
-#include "backends/media_foundation/mf_video_decoder.h"
-#include "backends/windows/wasapi_sink.h"
-#include "media/pgs_subtitle_decoder.h"
-#include "media/text_subtitle_decoder.h"
+#include "backends/builtin/pgs_subtitle_decoder.h"
+#include "backends/builtin/text_subtitle_decoder.h"
+#include "backends/platform/windows/media_foundation/mf_audio_decoder.h"
+#include "backends/platform/windows/media_foundation/mf_video_decoder.h"
+#include "backends/platform/windows/wasapi_sink.h"
 #elif defined(__linux__)
-#include "backends/linux/pulse_audio_sink.h"
+#include "backends/platform/linux/pulse_audio_sink.h"
 #if defined(LYCHEE_WITH_FFMPEG)
 #include "assembly/probing_demuxer.h"
-#include "backends/ffmpeg/ffmpeg_audio_decoder.h"
-#include "backends/ffmpeg/ffmpeg_common.h"
-#include "backends/ffmpeg/ffmpeg_demuxer.h"
-#include "backends/ffmpeg/ffmpeg_subtitle_decoder.h"
-#include "backends/ffmpeg/ffmpeg_video_decoder.h"
+#include "backends/platform/ffmpeg/ffmpeg_audio_decoder.h"
+#include "backends/platform/ffmpeg/ffmpeg_common.h"
+#include "backends/platform/ffmpeg/ffmpeg_demuxer.h"
+#include "backends/platform/ffmpeg/ffmpeg_subtitle_decoder.h"
+#include "backends/platform/ffmpeg/ffmpeg_video_decoder.h"
 #endif
 #endif
 

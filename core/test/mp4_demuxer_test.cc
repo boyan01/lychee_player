@@ -1,9 +1,9 @@
 // Fragmented MP4 layouts FFmpeg's muxer does not write (mehd, no tfdt),
 // and tx3g text (FFmpeg-free builds only).
 
-#include "backends/mp4/mp4_demuxer.h"
-#include "backends/hls/hls_demuxer.h"
-#include "media/text_subtitle_decoder.h"
+#include "backends/demuxers/mp4/mp4_demuxer.h"
+#include "backends/builtin/text_subtitle_decoder.h"
+#include "backends/demuxers/hls/hls_demuxer.h"
 
 #include <algorithm>
 #include <chrono>
