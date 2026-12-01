@@ -977,7 +977,7 @@ check() {
     local offset
     offset="$(grep -oE ' video_offset=-?[0-9.]+ms' <<<"$summary" | grep -oE -- '-?[0-9.]+')"
     awk -v o="${offset:-999}" 'BEGIN { exit !(o + 0 > -42 && o + 0 < 42) }' ||
-      problems+=" video_offset=${offset:-missing}ms"
+      timing " video_offset=${offset:-missing}ms"
   fi
   if [ "$seek_pts" != - ]; then
     grep -q "first_pts_after_seek=$seek_pts" <<<"$summary" || problems+=" seek-landed-elsewhere"

@@ -50,8 +50,9 @@ class MFVideoDecoder : public VideoDecoder {
   // errors.
   bool Drain(const OutputCallback& output);
   std::shared_ptr<VideoFrame> CreateFrame(IMFSample* sample);
-  // Converts a software decoder's CPU sample directly to kCpuBgra without
-  // routing through D3D11 (needed on WARP/headless hosts and faster on CPU).
+  // Converts a software decoder's CPU sample directly to kCpuBgra or kCpuRgba
+  // without routing through D3D11 (needed on WARP/headless hosts and faster
+  // on CPU).
   std::shared_ptr<VideoFrame> ConvertCpu(IMFSample* sample);
   // Copies a software decoder's output into |upload_|.
   bool Upload(IMFSample* sample);
@@ -64,6 +65,7 @@ class MFVideoDecoder : public VideoDecoder {
   // Frames go out as textures only if someone can open them.
   const bool output_textures_;
   const bool output_hdr_;
+  const bool output_rgba_;
   VideoConfig config_;
   AnnexBConverter converter_;
   Microsoft::WRL::ComPtr<ID3D11Device> d3d11_device_;

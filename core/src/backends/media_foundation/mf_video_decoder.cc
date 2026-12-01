@@ -203,13 +203,14 @@ Float3 NitsToSdr(Float3 nits) {
   };
 }
 
-void ConvertNv12ToBgra(const uint8_t* data,
-                       size_t pitch,
-                       int coded_height,
-                       int width,
-                       int height,
-                       DXGI_COLOR_SPACE_TYPE color_space,
-                       uint8_t* dst) {
+template <bool kRgba>
+void ConvertNv12ToRgb(const uint8_t* data,
+                      size_t pitch,
+                      int coded_height,
+                      int width,
+                      int height,
+                      DXGI_COLOR_SPACE_TYPE color_space,
+                      uint8_t* dst) {
   float rv_f = 0.0f, gu_f = 0.0f, gv_f = 0.0f, bu_f = 0.0f;
   YuvMatrix(color_space, &rv_f, &gu_f, &gv_f, &bu_f);
   const bool full = IsFullRange(color_space);
@@ -234,6 +235,8 @@ void ConvertNv12ToBgra(const uint8_t* data,
   const int pairs = width >> 1;
   const bool odd_width = (width & 1) != 0;
   const size_t dst_stride = static_cast<size_t>(width) * 4;
+  constexpr int kR = kRgba ? 0 : 2;
+  constexpr int kB = kRgba ? 2 : 0;
 
   for (int y = 0; y < height; ++y) {
     const uint8_t* y_row = data + static_cast<size_t>(y) * pitch;
@@ -261,17 +264,17 @@ void ConvertNv12ToBgra(const uint8_t* data,
       const int du0 = ((3 * u_cur + u_prev + 8) >> 4) - 128;
       const int dv0 = ((3 * v_cur + v_prev + 8) >> 4) - 128;
       const int y0 = y_table[y_row[0]];
-      out[0] = clamp[(y0 + bu * du0) >> 16];
+      out[kB] = clamp[(y0 + bu * du0) >> 16];
       out[1] = clamp[(y0 + gu * du0 + gv * dv0) >> 16];
-      out[2] = clamp[(y0 + rv * dv0) >> 16];
+      out[kR] = clamp[(y0 + rv * dv0) >> 16];
       out[3] = 255;
 
       const int du1 = ((3 * u_cur + u_next + 8) >> 4) - 128;
       const int dv1 = ((3 * v_cur + v_next + 8) >> 4) - 128;
       const int y1 = y_table[y_row[1]];
-      out[4] = clamp[(y1 + bu * du1) >> 16];
+      out[4 + kB] = clamp[(y1 + bu * du1) >> 16];
       out[5] = clamp[(y1 + gu * du1 + gv * dv1) >> 16];
-      out[6] = clamp[(y1 + rv * dv1) >> 16];
+      out[4 + kR] = clamp[(y1 + rv * dv1) >> 16];
       out[7] = 255;
 
       u_prev = u_cur;
@@ -285,21 +288,22 @@ void ConvertNv12ToBgra(const uint8_t* data,
       const int du0 = ((3 * u_cur + u_prev + 8) >> 4) - 128;
       const int dv0 = ((3 * v_cur + v_prev + 8) >> 4) - 128;
       const int y0 = y_table[y_row[0]];
-      out[0] = clamp[(y0 + bu * du0) >> 16];
+      out[kB] = clamp[(y0 + bu * du0) >> 16];
       out[1] = clamp[(y0 + gu * du0 + gv * dv0) >> 16];
-      out[2] = clamp[(y0 + rv * dv0) >> 16];
+      out[kR] = clamp[(y0 + rv * dv0) >> 16];
       out[3] = 255;
     }
   }
 }
 
-void ConvertP010ToBgra(const uint8_t* data,
-                       size_t pitch,
-                       int coded_height,
-                       int width,
-                       int height,
-                       DXGI_COLOR_SPACE_TYPE color_space,
-                       uint8_t* dst) {
+template <bool kRgba>
+void ConvertP010ToRgb(const uint8_t* data,
+                      size_t pitch,
+                      int coded_height,
+                      int width,
+                      int height,
+                      DXGI_COLOR_SPACE_TYPE color_space,
+                      uint8_t* dst) {
   float rv_f = 0.0f, gu_f = 0.0f, gv_f = 0.0f, bu_f = 0.0f;
   YuvMatrix(color_space, &rv_f, &gu_f, &gv_f, &bu_f);
   const bool full = IsFullRange(color_space);
@@ -312,6 +316,8 @@ void ConvertP010ToBgra(const uint8_t* data,
   const int pairs = width >> 1;
   const bool odd_width = (width & 1) != 0;
   const size_t dst_stride = static_cast<size_t>(width) * 4;
+  constexpr int kR = kRgba ? 0 : 2;
+  constexpr int kB = kRgba ? 2 : 0;
 
   if (!pq && !hlg) {
     // 10-bit SDR: fixed-point conversion avoids float overhead in debug builds.
@@ -355,18 +361,18 @@ void ConvertP010ToBgra(const uint8_t* data,
         const int dv0 = ((3 * v_cur + v_prev + 8) >> 4) - 512;
         const int y0 =
             (static_cast<int>(y_row[0] >> 6) - y_off) * y_scale + 32768;
-        out[0] = clamp[(y0 + bu * du0) >> 16];
+        out[kB] = clamp[(y0 + bu * du0) >> 16];
         out[1] = clamp[(y0 + gu * du0 + gv * dv0) >> 16];
-        out[2] = clamp[(y0 + rv * dv0) >> 16];
+        out[kR] = clamp[(y0 + rv * dv0) >> 16];
         out[3] = 255;
 
         const int du1 = ((3 * u_cur + u_next + 8) >> 4) - 512;
         const int dv1 = ((3 * v_cur + v_next + 8) >> 4) - 512;
         const int y1 =
             (static_cast<int>(y_row[1] >> 6) - y_off) * y_scale + 32768;
-        out[4] = clamp[(y1 + bu * du1) >> 16];
+        out[4 + kB] = clamp[(y1 + bu * du1) >> 16];
         out[5] = clamp[(y1 + gu * du1 + gv * dv1) >> 16];
-        out[6] = clamp[(y1 + rv * dv1) >> 16];
+        out[4 + kR] = clamp[(y1 + rv * dv1) >> 16];
         out[7] = 255;
 
         u_prev = u_cur;
@@ -381,9 +387,9 @@ void ConvertP010ToBgra(const uint8_t* data,
         const int dv0 = ((3 * v_cur + v_prev + 8) >> 4) - 512;
         const int y0 =
             (static_cast<int>(y_row[0] >> 6) - y_off) * y_scale + 32768;
-        out[0] = clamp[(y0 + bu * du0) >> 16];
+        out[kB] = clamp[(y0 + bu * du0) >> 16];
         out[1] = clamp[(y0 + gu * du0 + gv * dv0) >> 16];
-        out[2] = clamp[(y0 + rv * dv0) >> 16];
+        out[kR] = clamp[(y0 + rv * dv0) >> 16];
         out[3] = 255;
       }
     }
@@ -427,9 +433,9 @@ void ConvertP010ToBgra(const uint8_t* data,
       const float dv = (v10 - 512.0f) * uv_scale;
       Float3 rgb = {yv + rv_f * dv, yv + gu_f * du + gv_f * dv, yv + bu_f * du};
       rgb = pq ? NitsToSdr(PqToNits(rgb)) : NitsToSdr(HlgToNits(rgb));
-      out[4 * x + 0] = FloatToByte(rgb.z);
+      out[4 * x + kB] = FloatToByte(rgb.z);
       out[4 * x + 1] = FloatToByte(rgb.y);
-      out[4 * x + 2] = FloatToByte(rgb.x);
+      out[4 * x + kR] = FloatToByte(rgb.x);
       out[4 * x + 3] = 255;
     }
   }
@@ -553,6 +559,11 @@ MFVideoDecoder::MFVideoDecoder(uint32_t accepted_storage,
       output_hdr_(output_textures_ &&
                   (accepted_storage &
                    static_cast<uint32_t>(VideoFrameStorage::kD3D11TextureHdr))),
+      output_rgba_(!output_textures_ &&
+                   (accepted_storage &
+                    static_cast<uint32_t>(VideoFrameStorage::kCpuRgba)) &&
+                   !(accepted_storage &
+                     static_cast<uint32_t>(VideoFrameStorage::kCpuBgra))),
       cpu_pixels_(std::make_shared<CpuPixelPool>()) {}
 
 // static
@@ -1008,29 +1019,34 @@ std::shared_ptr<VideoFrame> MFVideoDecoder::ConvertCpu(IMFSample* sample) {
   LONG pitch = 0;
   DWORD length = 0;
   bool ok = false;
+  auto convert = [&](const uint8_t* src, size_t src_pitch) {
+    if (format_ == DXGI_FORMAT_P010) {
+      if (output_rgba_) {
+        ConvertP010ToRgb<true>(src, src_pitch, coded_height_, width_, height_,
+                               color_space_, pixels.get());
+      } else {
+        ConvertP010ToRgb<false>(src, src_pitch, coded_height_, width_, height_,
+                                color_space_, pixels.get());
+      }
+    } else if (output_rgba_) {
+      ConvertNv12ToRgb<true>(src, src_pitch, coded_height_, width_, height_,
+                             color_space_, pixels.get());
+    } else {
+      ConvertNv12ToRgb<false>(src, src_pitch, coded_height_, width_, height_,
+                              color_space_, pixels.get());
+    }
+  };
   if (SUCCEEDED(buffer.As(&buffer_2d)) &&
       SUCCEEDED(buffer_2d->Lock2D(&data, &pitch))) {
     ok = pitch >= row_bytes;
     if (ok) {
-      if (format_ == DXGI_FORMAT_P010) {
-        ConvertP010ToBgra(data, static_cast<size_t>(pitch), coded_height_,
-                          width_, height_, color_space_, pixels.get());
-      } else {
-        ConvertNv12ToBgra(data, static_cast<size_t>(pitch), coded_height_,
-                          width_, height_, color_space_, pixels.get());
-      }
+      convert(data, static_cast<size_t>(pitch));
     }
     buffer_2d->Unlock2D();
   } else if (SUCCEEDED(buffer->Lock(&data, nullptr, &length))) {
     ok = length >= static_cast<DWORD>(row_bytes) * coded_height_ * 3 / 2;
     if (ok) {
-      if (format_ == DXGI_FORMAT_P010) {
-        ConvertP010ToBgra(data, static_cast<size_t>(row_bytes), coded_height_,
-                          width_, height_, color_space_, pixels.get());
-      } else {
-        ConvertNv12ToBgra(data, static_cast<size_t>(row_bytes), coded_height_,
-                          width_, height_, color_space_, pixels.get());
-      }
+      convert(data, static_cast<size_t>(row_bytes));
     }
     buffer->Unlock();
   }
@@ -1039,7 +1055,8 @@ std::shared_ptr<VideoFrame> MFVideoDecoder::ConvertCpu(IMFSample* sample) {
   }
 
   auto frame = std::make_shared<VideoFrame>();
-  frame->storage = VideoFrameStorage::kCpuBgra;
+  frame->storage =
+      output_rgba_ ? VideoFrameStorage::kCpuRgba : VideoFrameStorage::kCpuBgra;
   frame->width = width_;
   frame->height = height_;
   frame->data = pixels.get();
@@ -1092,7 +1109,9 @@ std::shared_ptr<VideoFrame> MFVideoDecoder::CreateFrame(IMFSample* sample) {
   if (!logged_output_) {
     logged_output_ = true;
     LOGI("%s frames go out as %s", name(),
-         output_textures_ ? "D3D11 textures" : "CPU BGRA");
+         output_textures_
+             ? "D3D11 textures"
+             : (output_rgba_ && !hardware_ ? "CPU RGBA" : "CPU BGRA"));
   }
   LONGLONG time = 0;
   frame->pts =
