@@ -30,6 +30,7 @@ add_executable(lychee_unittests
   subtitle_file_test.cc
   subtitle_renderer_test.cc
   text_subtitle_decoder_test.cc
+  track_selector_test.cc
   video_renderer_algorithm_test.cc
   vsync_estimator_test.cc
 )

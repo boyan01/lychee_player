@@ -77,6 +77,7 @@ set(LYCHEE_SOURCES
   src/pipeline/player.cc
   src/pipeline/player_stats.cc
   src/pipeline/subtitle_renderer.cc
+  src/pipeline/track_selector.cc
   src/pipeline/frame_rate_estimator.cc
   src/pipeline/thumbnailer.cc
   src/pipeline/video_cadence_estimator.cc

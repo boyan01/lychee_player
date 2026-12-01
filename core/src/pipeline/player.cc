@@ -69,33 +69,6 @@ constexpr auto kIdleControlPoll = std::chrono::milliseconds(100);
 // enough for a later, larger subtitle delay to still find them.
 constexpr int64_t kUnseekableSubtitleHistory = 60 * kMicrosPerSecond;
 
-// The video stream automatic variant selection plays: the adaptive one,
-// which the demuxer moves between variants; without one (FFmpeg's HLS,
-// each variant on its own stream) the highest within |cap| (0: any), or
-// the lowest. -1 without variants.
-int AutoVariantStream(const std::vector<VariantInfo>& variants, int64_t cap) {
-  int best = -1;
-  for (size_t i = 0; i < variants.size(); ++i) {
-    const VariantInfo& v = variants[i];
-    if (v.adaptive) {
-      return v.stream;
-    }
-    if (best < 0) {
-      best = static_cast<int>(i);
-      continue;
-    }
-    const VariantInfo& b = variants[best];
-    const bool v_fits = cap <= 0 || v.bandwidth <= cap;
-    const bool b_fits = cap <= 0 || b.bandwidth <= cap;
-    if (v_fits != b_fits ? v_fits
-        : v_fits         ? v.bandwidth > b.bandwidth
-                         : v.bandwidth < b.bandwidth) {
-      best = static_cast<int>(i);
-    }
-  }
-  return best >= 0 ? variants[best].stream : -1;
-}
-
 // How far before a seek target an audio decoder must start to output the
 // target, after a flush. Opus: 80 ms to converge (RFC 7845's seek
 // preroll; Android's decoder drops that much). MP3: a frame's data may
@@ -278,9 +251,7 @@ void Player::StopPipeline() {
     error_.clear();
     error_code_ = ErrorCode();
     media_info_ = MediaInfo();
-    variants_.clear();
-    selected_variant_ = -1;
-    audio_preference_ = kUnchanged;
+    tracks_.Reset();
     video_last_pts_ = audio_last_pts_ = kNoTimestamp;
     video_width_ = video_height_ = video_rotation_ = 0;
     switch_seek_ = false;
@@ -293,8 +264,6 @@ void Player::StopPipeline() {
     live_audio_.late = 0;
     live_audio_.silence = 0;
     stats_.ResetForOpen(MonotonicMicros());
-    variant_switches_.clear();
-    variant_logged_ = -1;
     video_bytes_read_ = 0;
     audio_bytes_read_ = 0;
     download_rate_ = -1;
@@ -330,7 +299,7 @@ bool Player::Open(const std::string& url,
   demuxer_ = CreateDemuxer(headers, audio);
   if (demuxer_) {
     // An HLS master playlist starts within the cap.
-    demuxer_->SetVariantPolicy(-1, max_bitrate_);
+    demuxer_->SetVariantPolicy(-1, tracks_.max_bitrate());
   }
   thread_ = std::thread(&Player::Run, this, url);
   return true;
@@ -429,7 +398,7 @@ bool Player::SwitchSource(const std::string& url,
   }
   demuxer_ = CreateDemuxer(headers, audio);
   if (demuxer_) {
-    demuxer_->SetVariantPolicy(-1, max_bitrate_);
+    demuxer_->SetVariantPolicy(-1, tracks_.max_bitrate());
   }
   thread_ = std::thread(&Player::Run, this, url);
   return true;
@@ -449,7 +418,7 @@ bool Player::SetNext(const std::string& url,
   int64_t max_bitrate = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    max_bitrate = max_bitrate_;
+    max_bitrate = tracks_.max_bitrate();
   }
   next_items_.Set(url, std::move(demuxer), max_bitrate);
   return true;
@@ -546,7 +515,7 @@ bool Player::JoinNext() {
   video_last_pts_ = std::max(video_last_pts_, join->at);
   audio_last_pts_ = std::max(audio_last_pts_, join->at);
   // The cap may have changed while the read thread owned |item|.
-  item->demuxer->SetVariantPolicy(-1, max_bitrate_);
+  item->demuxer->SetVariantPolicy(-1, tracks_.max_bitrate());
   join->previous = std::move(demuxer_);
   demuxer_ = std::move(item->demuxer);
   join->item = std::move(item);
@@ -573,7 +542,7 @@ std::unique_ptr<Demuxer> Player::CrossLocked() {
           : -1;
   timeline_.CrossJoinLocked();
   AdoptItemVariantsLocked();
-  variant_switches_ = std::move(join->variant_switches);
+  tracks_.AdoptJoinedSwitches(std::move(join->variant_switches));
   ApplyVariantsLocked();
   PostEventLocked(PlayerEvent::kItemChanged, 1);
   PostEventLocked(PlayerEvent::kMediaInfo, media_info_.duration == kNoTimestamp
@@ -668,8 +637,8 @@ void Player::AdvanceToNext() {
     demuxer_ = std::move(item->demuxer);
     media_info_ = info;
     AdoptItemVariantsLocked();
-    demuxer_->SetVariantPolicy(-1, max_bitrate_);
-    request.video = InitialVideoStreamLocked(info, variants_);
+    demuxer_->SetVariantPolicy(-1, tracks_.max_bitrate());
+    request.video = InitialVideoStreamLocked(info, demuxer_->variants());
     histories_ = std::move(histories);
     old_subtitles = std::move(subtitle_renderers_);
     subtitle_renderers_ = std::move(subtitles);
@@ -1016,7 +985,8 @@ bool Player::SelectTrack(MediaType type, int track) {
       return false;
     }
     if (track >= 0) {
-      std::vector<int> streams = TrackStreamsLocked();
+      const std::vector<int> streams =
+          tracks_.TrackStreams(media_info_, external_subtitles_);
       if (track >= static_cast<int>(streams.size())) {
         return false;
       }
@@ -1047,17 +1017,17 @@ bool Player::SelectTrack(MediaType type, int track) {
     int audio = track_request_.AudioOr(changing_tracks_.AudioOr(audio_stream_));
     if (type == MediaType::kVideo) {
       if (stream >= 0 && stream != video) {
-        audio = AudioForVideoLocked(stream, audio_preference_, audio);
+        audio = tracks_.AudioForVideo(media_info_, stream, audio);
       }
       video = stream;
     } else {
-      audio = AudioForVideoLocked(video, stream, audio);
+      audio = tracks_.AudioForVideo(media_info_, video, stream, audio);
     }
     if (video < 0 && audio < 0) {
       return false;
     }
     if (type == MediaType::kAudio) {
-      audio_preference_ = stream;
+      tracks_.SetAudioPreference(stream);
     }
     RequestTracksLocked(video, audio);
   }
@@ -1069,49 +1039,16 @@ bool Player::SelectVariant(int index) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (state_ == PlayerState::kIdle || state_ == PlayerState::kError ||
-        live_ || (!video_renderer_ && !audio_renderer_) || index < -1 ||
-        index >= static_cast<int>(variants_.size()) ||
-        (index >= 0 && config_.video_frame_types == 0)) {
+        live_ || (!video_renderer_ && !audio_renderer_) ||
+        (index >= 0 && config_.video_frame_types == 0) ||
+        !tracks_.SelectVariant(index)) {
       return false;
     }
     LOGI("variant %d selected", index);
-    selected_variant_ = index;
     ApplyVariantsLocked();
   }
   condition_.notify_all();
   return true;
-}
-
-int Player::AudioForVideoLocked(int video, int preferred, int current) const {
-  const auto& streams = media_info_.streams;
-  const int group = video >= 0 ? streams[video].audio_group : -1;
-  if (group < 0 || preferred == -1) {
-    return preferred == kUnchanged ? current : preferred;
-  }
-  const int fallback = media_info_.audio_group_defaults[group];
-  if (preferred == kUnchanged) {
-    return current >= 0 && streams[current].audio_group == group ? current
-                                                                 : fallback;
-  }
-  const StreamInfo& wanted = streams[preferred];
-  if (wanted.audio_group < 0 || wanted.audio_group == group) {
-    return preferred;
-  }
-  int same_language = -1;
-  for (const StreamInfo& candidate : streams) {
-    if (candidate.type != MediaType::kAudio || candidate.audio_group != group ||
-        candidate.role != wanted.role) {
-      continue;
-    }
-    if (!wanted.title.empty() && candidate.title == wanted.title) {
-      return candidate.index;
-    }
-    if (same_language < 0 && !wanted.language.empty() &&
-        candidate.language == wanted.language) {
-      same_language = candidate.index;
-    }
-  }
-  return same_language >= 0 ? same_language : fallback;
 }
 
 void Player::RequestTracksLocked(int video, int audio) {
@@ -1134,10 +1071,10 @@ void Player::RequestTracksLocked(int video, int audio) {
 void Player::SetMaxBitrate(int64_t bitrate) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    max_bitrate_ = std::max<int64_t>(bitrate, 0);
-    next_items_.SetMaxBitrate(max_bitrate_);
+    tracks_.SetMaxBitrate(bitrate);
+    next_items_.SetMaxBitrate(tracks_.max_bitrate());
     if (join_) {
-      demuxer_->SetVariantPolicy(-1, max_bitrate_);
+      demuxer_->SetVariantPolicy(-1, tracks_.max_bitrate());
     }
     ApplyVariantsLocked();
   }
@@ -1147,19 +1084,12 @@ void Player::SetMaxBitrate(int64_t bitrate) {
 int Player::InitialVideoStreamLocked(
     const MediaInfo& info,
     const std::vector<VariantInfo>& variants) const {
-  if (!config_.video_frame_types) {
-    return -1;
-  }
-  const int stream = AutoVariantStream(variants, max_bitrate_);
-  return stream >= 0 ? stream : info.default_video_stream;
+  return tracks_.InitialVideoStream(info, variants,
+                                    config_.video_frame_types != 0);
 }
 
 void Player::AdoptItemVariantsLocked() {
-  variants_ = demuxer_->variants();
-  selected_variant_ = -1;
-  audio_preference_ = kUnchanged;
-  variant_logged_ = -1;
-  variant_switches_.clear();
+  tracks_.AdoptItemVariants(demuxer_->variants());
   // A track or variant requested for the old item names its stream ids.
   // Keep any resync needed to resume an interrupted read.
   track_request_.video = track_request_.audio = kUnchanged;
@@ -1169,20 +1099,15 @@ void Player::ApplyVariantsLocked() {
   if (!demuxer_) {
     return;
   }
-  const bool pinned = selected_variant_ >= 0 &&
-                      selected_variant_ < static_cast<int>(variants_.size());
   // A pin belongs to the item on screen. During read-ahead |demuxer_|
   // already reads the next item, which starts with automatic selection.
   Demuxer* playing = join_ ? join_->previous.get() : demuxer_.get();
-  playing->SetVariantPolicy(
-      pinned && variants_[selected_variant_].adaptive ? selected_variant_ : -1,
-      max_bitrate_);
-  if (variants_.empty() || live_ || state_ == PlayerState::kError ||
+  tracks_.ApplyPolicyToDemuxer(playing);
+  if (tracks_.variant_count() == 0 || live_ || state_ == PlayerState::kError ||
       (!video_renderer_ && !audio_renderer_)) {
     return;
   }
-  const int want = pinned ? variants_[selected_variant_].stream
-                          : AutoVariantStream(variants_, max_bitrate_);
+  const int want = tracks_.DesiredVideoStream();
   const int current =
       track_request_.VideoOr(changing_tracks_.VideoOr(video_stream_));
   // Video turned off stays off.
@@ -1192,38 +1117,23 @@ void Player::ApplyVariantsLocked() {
   LOGI("variant: video track -> stream %d", want);
   const int audio =
       track_request_.AudioOr(changing_tracks_.AudioOr(audio_stream_));
-  RequestTracksLocked(want,
-                      AudioForVideoLocked(want, audio_preference_, audio));
+  RequestTracksLocked(want, tracks_.AudioForVideo(media_info_, want, audio));
 }
 
 int Player::variant_count() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return static_cast<int>(variants_.size());
+  return tracks_.variant_count();
 }
 
 std::optional<VariantSnapshot> Player::variant_info(int index) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (index < 0 || index >= static_cast<int>(variants_.size())) {
-    return std::nullopt;
-  }
-  VariantSnapshot snapshot{variants_[index]};
-  const int stream = snapshot.variant.stream;
-  if (stream >= 0 && stream < static_cast<int>(media_info_.streams.size()) &&
-      media_info_.streams[stream].type == MediaType::kVideo) {
-    const std::vector<int> tracks = TrackStreamsLocked();
-    const auto it = std::find(tracks.begin(), tracks.end(), stream);
-    if (it != tracks.end()) {
-      snapshot.track = static_cast<int>(it - tracks.begin());
-    }
-  }
-  snapshot.playing = PlayingVariantLocked() == index;
-  snapshot.selected = selected_variant_ == index;
-  return snapshot;
+  return tracks_.VariantInfoAt(index, media_info_, external_subtitles_,
+                               clock_.Now());
 }
 
 int Player::playing_variant() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  return PlayingVariantLocked();
+  return tracks_.PlayingVariant(clock_.Now());
 }
 
 bool Player::LiveWindowLocked(LiveWindow* window) const {
@@ -1456,9 +1366,7 @@ PlayerStats Player::StatsLocked() const {
     stats.video_offset = video_renderer_->average_offset();
     stats.video_frame_rate = video_renderer_->frame_rate();
     stats.video_color_transfer = video_renderer_->color_transfer();
-    if (const int variant = PlayingVariantLocked(); variant >= 0) {
-      stats.variant_bandwidth = variants_[variant].bandwidth;
-    }
+    stats.variant_bandwidth = tracks_.PlayingBandwidth(now);
     if (video_last_pts_ != kNoTimestamp) {
       stats.video_buffered = std::max<int64_t>(video_last_pts_ - now, 0);
     }
@@ -1487,80 +1395,10 @@ PlayerStats Player::StatsLocked() const {
   return stats;
 }
 
-int Player::PlayingVariantLocked() const {
-  if (variant_switches_.empty()) {
-    return -1;
-  }
-  const int64_t now = clock_.Now();
-  int variant = variant_switches_.front().second;
-  for (const auto& [pts, switched_to] : variant_switches_) {
-    if (pts > now) {
-      break;
-    }
-    variant = switched_to;
-  }
-  return variant < static_cast<int>(variants_.size()) ? variant : -1;
-}
-
-std::vector<int> Player::TrackStreamsLocked() const {
-  std::vector<int> streams;
-  for (const StreamInfo& info : media_info_.streams) {
-    if (info.type == MediaType::kVideo || info.type == MediaType::kAudio ||
-        info.type == MediaType::kSubtitle) {
-      streams.push_back(info.index);
-    }
-  }
-  external_subtitles_.AppendStreamIds(&streams);
-  return streams;
-}
-
 std::vector<TrackInfo> Player::tracks() const {
   std::lock_guard<std::mutex> lock(mutex_);
-  std::vector<TrackInfo> tracks;
-  for (int index : TrackStreamsLocked()) {
-    ExternalSubtitleInfo external;
-    if (external_subtitles_.GetTrackInfo(index, &external)) {
-      TrackInfo track;
-      track.type = MediaType::kSubtitle;
-      track.stream_index = index;
-      track.selected = index == subtitle_stream_;
-      track.codec = std::move(external.codec);
-      track.language = std::move(external.language);
-      track.title = std::move(external.title);
-      track.external = true;
-      tracks.push_back(std::move(track));
-      continue;
-    }
-    const StreamInfo& info = media_info_.streams[index];
-    TrackInfo track;
-    track.type = info.type;
-    track.stream_index = info.index;
-    track.selected = index == video_stream_ || index == audio_stream_ ||
-                     index == subtitle_stream_;
-    track.language = info.language;
-    track.title = info.title;
-    track.is_default = info.default_track;
-    track.forced = info.forced;
-    track.role = info.role;
-    track.bitrate = info.bitrate;
-    switch (info.type) {
-      case MediaType::kVideo:
-        track.codec = info.video.codec_name;
-        track.width = info.video.display_width();
-        track.height = info.video.height;
-        break;
-      case MediaType::kAudio:
-        track.codec = info.audio.codec_name;
-        track.sample_rate = info.audio.sample_rate;
-        track.channels = info.audio.channels;
-        break;
-      default:
-        track.codec = info.subtitle.codec_name;
-        break;
-    }
-    tracks.push_back(std::move(track));
-  }
-  return tracks;
+  return tracks_.BuildTracks(media_info_, external_subtitles_, video_stream_,
+                             audio_stream_, subtitle_stream_);
 }
 
 bool Player::metadata(const std::string& key, std::string* value) const {
@@ -2061,7 +1899,7 @@ bool Player::Prepare(const std::string& url, std::string* error) {
   // A live input before may have left it at 1.
   clock_.SetRate(rate_);
   media_info_ = info;
-  variants_ = std::move(variants);
+  tracks_.AdoptItemVariants(std::move(variants));
   histories_ = std::move(histories);
   video_stream_ = video ? video_index : -1;
   audio_stream_ = audio ? info.default_audio_stream : -1;
@@ -2111,7 +1949,7 @@ void Player::ResolveTrackAudioLocked(TrackRequest* request) const {
     return;
   }
   const int stream =
-      AudioForVideoLocked(request->video, audio_preference_, audio_stream_);
+      tracks_.AudioForVideo(media_info_, request->video, audio_stream_);
   request->audio = stream == audio_stream_ ? kUnchanged : stream;
 }
 
@@ -2183,8 +2021,8 @@ bool Player::ConfigureTrackChange(TrackRequest* request) {
     track_request_.video = video == video_stream_ ? kUnchanged : video;
     track_request_.audio = audio == audio_stream_ ? kUnchanged : audio;
   } else if (request->video != kUnchanged) {
-    selected_variant_ = -1;
-    demuxer_->SetVariantPolicy(-1, max_bitrate_);
+    tracks_.ClearSelectedVariant();
+    demuxer_->SetVariantPolicy(-1, tracks_.max_bitrate());
   }
   if (!superseded()) {
     LOGW("requested tracks unavailable (video %d, audio %d)", request->video,
@@ -2493,16 +2331,8 @@ void Player::ReadPacket() {
     if (pts != kNoTimestamp) {
       std::lock_guard<std::mutex> lock(mutex_);
       video_last_pts_ = std::max(video_last_pts_, pts);
-      auto& switches = join ? join->variant_switches : variant_switches_;
-      if (variant >= 0 &&
-          (switches.empty() || switches.back().second != variant)) {
-        switches.emplace_back(pts, variant);
-      }
-      // Keep the one playing.
-      const int64_t now = clock_.Now();
-      while (switches.size() > 1 && switches[1].first <= now) {
-        switches.pop_front();
-      }
+      tracks_.RecordVariantSwitch(pts, variant, clock_.Now(),
+                                  join ? &join->variant_switches : nullptr);
     }
   } else if (packet->stream_index == audio_stream) {
     audio_bytes_read_.fetch_add(static_cast<int64_t>(packet->size()),
@@ -2737,7 +2567,7 @@ void Player::ProcessSeek(int64_t target,
   read_awaits_next_ = false;
   rebuffering_ = false;
   stats_.EndRebuffer(MonotonicMicros());
-  variant_switches_.clear();
+  tracks_.ClearSwitches();
   input_error_.clear();
   waiting_for_next_ = false;
   timeline_.ApplySeekLocked(resync, loops);
@@ -2889,13 +2719,13 @@ void Player::UpdateStateLocked() {
   CatchUpLocked();
   UpdateVideoSizeLocked();
   UpdateSubtitleLocked();
-  if (const int variant = PlayingVariantLocked();
-      variant >= 0 && variant != variant_logged_) {
-    const int64_t now = clock_.Now();
+  int variant = -1;
+  int64_t bandwidth = 0;
+  const int64_t now = clock_.Now();
+  if (tracks_.ConsumeVariantChange(now, &variant, &bandwidth)) {
     LOGI("variant of %lld bit/s plays from %lld ms",
-         static_cast<long long>(variants_[variant].bandwidth),
+         static_cast<long long>(bandwidth),
          Millis(timeline_.FileTimeLocked(now, media_info_.start_time)));
-    variant_logged_ = variant;
     PostEventLocked(PlayerEvent::kVariantChanged, variant);
   }
   stats_.MaybeLog(NowMicros(), /*live=*/false, clock_running_,

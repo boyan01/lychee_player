@@ -26,6 +26,7 @@
 #include "pipeline/packet_queue.h"
 #include "pipeline/player_stats.h"
 #include "pipeline/subtitle_renderer.h"
+#include "pipeline/track_selector.h"
 #include "pipeline/video_renderer.h"
 
 namespace lychee {
@@ -46,35 +47,6 @@ struct PlayerConfig {
   VideoDevice video_device;
   // Android: MediaCodec rotates surface frames upright.
   bool rotate_surface_frames = false;
-};
-
-// A single variant of the displayed item, with its public video track index.
-struct VariantSnapshot {
-  VariantInfo variant;
-  int track = -1;
-  bool playing = false;
-  bool selected = false;
-};
-
-// An audio, video or subtitle stream of the open media.
-struct TrackInfo {
-  MediaType type = MediaType::kUnknown;
-  // The container's stream index.
-  int stream_index = -1;
-  bool selected = false;
-  std::string codec;
-  std::string language;
-  std::string title;
-  int width = 0;
-  int height = 0;
-  int sample_rate = 0;
-  int channels = 0;
-  // A subtitle file added with Player::AddSubtitle().
-  bool external = false;
-  bool is_default = false;
-  bool forced = false;
-  TrackRole role = TrackRole::kMain;
-  int64_t bitrate = 0;
 };
 
 // Owns the demuxer and the renderers. The control thread opens the input,
@@ -255,8 +227,7 @@ class Player {
   bool OnControlThread() const;
   int64_t PositionLocked() const;
 
-  // A requested stream per type; kUnchanged if none was requested.
-  static constexpr int kUnchanged = -2;
+  static constexpr int kUnchanged = TrackSelector::kUnchanged;
   // Live track changes and flushes the caller asked for, per
   // LiveDemuxer stream.
   struct LiveChange {
@@ -406,17 +377,12 @@ class Player {
   void UpdateState();
   void UpdateStateLocked();
   PlayerStats StatsLocked() const;
-  // The variant at the clock's position, from |variant_switches_|.
-  int PlayingVariantLocked() const;
   int InitialVideoStreamLocked(const MediaInfo& info,
                                const std::vector<VariantInfo>& variants) const;
   void AdoptItemVariantsLocked();
   // Hands |selected_variant_| and |max_bitrate_| to the demuxer, and
   // switches the video track to the stream that plays the variant chosen.
   void ApplyVariantsLocked();
-  // Resolves the preferred audio track for the video group. All three
-  // track arguments are stream indices, with -1 for an off selection.
-  int AudioForVideoLocked(int video, int preferred, int current) const;
   void RequestTracksLocked(int video, int audio);
   // The demuxer's live window, moved on to now; false if it has none.
   bool LiveWindowLocked(LiveWindow* window) const;
@@ -436,8 +402,6 @@ class Player {
   void SetStateLocked(PlayerState state);
   void PostEventLocked(PlayerEvent type, int64_t arg0 = 0, int64_t arg1 = 0);
   void FailLocked(const std::string& error);
-  // The streams of |media_info_| exposed as tracks.
-  std::vector<int> TrackStreamsLocked() const;
 
   const PlayerConfig config_;
   MediaClock clock_;
@@ -454,10 +418,8 @@ class Player {
   AudioRenderer::Live live_audio_;
   // Under |mutex_|. Per-open playback statistics and periodic stats logging.
   PlayerStatsTracker stats_;
-  // Under |mutex_|. Where the variant read changed, as (video pts, its index),
-  // from the one playing on; and the one last reported as playing.
-  std::deque<std::pair<int64_t, int>> variant_switches_;
-  int variant_logged_ = -1;
+  // Under |mutex_|. Track/variant policy and active variant switch history.
+  TrackSelector tracks_;
   // Written by the read thread.
   std::atomic<int64_t> video_bytes_read_{0};
   std::atomic<int64_t> audio_bytes_read_{0};
@@ -583,12 +545,6 @@ class Player {
   std::string error_;
   ErrorCode error_code_;
   MediaInfo media_info_;
-  // The demuxer's variants(), SelectVariant() and SetMaxBitrate().
-  std::vector<VariantInfo> variants_;
-  int selected_variant_ = -1;
-  // An explicit audio selection, kept even when a group lacks a match.
-  int audio_preference_ = kUnchanged;
-  int64_t max_bitrate_ = 0;
   int64_t video_last_pts_ = kNoTimestamp;
   // Display size last reported by kVideoSizeChanged, and the rotation of
   // that video; 0 without video. Kept through SwitchSource().
