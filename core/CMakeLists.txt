@@ -42,6 +42,7 @@ endif()
 
 set(LYCHEE_SOURCES
   src/api/c_api.cc
+  src/api/testing.cc
   src/base/log.cc
   src/base/time.cc
   src/base/url.cc
