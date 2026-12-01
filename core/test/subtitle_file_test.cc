@@ -1,4 +1,4 @@
-#include "backends/builtin/subtitle_file.h"
+#include "media/subtitle_decoder.h"
 
 #include "media/text_encoding.h"
 

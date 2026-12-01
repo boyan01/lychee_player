@@ -16,7 +16,6 @@
 #include <vector>
 
 #include "backends/builtin/pgs_subtitle_decoder.h"
-#include "backends/builtin/subtitle_file.h"
 #include "backends/builtin/text_subtitle_decoder.h"
 #include "backends/demuxers/audio/adts_demuxer.h"
 #include "backends/demuxers/audio/flac_demuxer.h"
@@ -35,6 +34,7 @@
 #include "backends/demuxers/mp4/mp4_demuxer.h"
 #include "backends/demuxers/mp4/mp4_subtitle.h"
 #include "backends/demuxers/mpegps/ps_demuxer.h"
+#include "media/subtitle_decoder.h"
 
 namespace lychee {
 

@@ -4,10 +4,10 @@
 
 #include <utility>
 
-#include "backends/builtin/subtitle_file.h"
 #include "base/log.h"
 #include "base/thread_name.h"
 #include "media/factory.h"
+#include "media/subtitle_decoder.h"
 
 namespace lychee {
 

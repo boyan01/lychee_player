@@ -49,8 +49,7 @@ class SubtitleDecoder {
   virtual ~SubtitleDecoder() = default;
 
   virtual const char* name() const = 0;
-  virtual bool Initialize(const SubtitleConfig& config,
-                          std::string* error) = 0;
+  virtual bool Initialize(const SubtitleConfig& config, std::string* error) = 0;
   // Appends the packet's cues to |cues|. Returns false on fatal errors.
   virtual bool Decode(const EncodedPacket& packet,
                       std::vector<SubtitleCue>* cues) = 0;
@@ -101,6 +100,20 @@ inline std::string AssToPlainText(std::string_view line) {
   }
   return text;
 }
+
+// The cues of a whole subtitle file (lychee_player_add_subtitle()):
+// SubRip, WebVTT or ASS/SSA, told apart by their content rather than the
+// file name, as plain text the way TextSubtitleDecoder gives the same
+// codecs in a container. A byte order mark says UTF-8 or UTF-16; without
+// one the text is in |encoding| (an IANA name, ConvertToUtf8()) or, if
+// empty, UTF-8 when it is valid UTF-8 and else the legacy encoding it
+// looks like: GB18030, Big5 or windows-1252. Cue times count from the
+// file's zero. |format| gets the codec name ("subrip", "webvtt", "ass").
+// False if the data is none of them, or has no cue.
+bool ParseSubtitleFile(std::string_view data,
+                       const std::string& encoding,
+                       std::vector<SubtitleCue>* cues,
+                       std::string* format);
 
 }  // namespace lychee
 
