@@ -12,31 +12,31 @@ to check for a change is in [AGENTS.md](../AGENTS.md); releasing is in
 core/                 C++ core, no UI toolkit dependency
   include/lychee/     lychee.h, the only public header (C ABI)
   src/
-    media/            backend-neutral interfaces: Demuxer, VideoDecoder,
-                      AudioDecoder, AudioSink, FrameConverter
-    pipeline/         Player state machine, MediaClock, audio/video renderers
-    backends/ffmpeg/  FFmpeg demuxer and decoders (Linux only)
-    backends/apple/   VideoToolbox/AudioToolbox decoders, CoreAudio output,
+    media/            backend-neutral interfaces and value types (Demuxer,
+                      VideoDecoder, AudioDecoder, AudioSink, FrameConverter),
+                      and util/ shared parsers, resampler and scaler
+    pipeline/         Player state machine (player/), MediaClock, PacketQueue,
+                      SubtitleRenderer, Thumbnailer, and audio/, video/, live/
+    assembly/         factory.cc, data_source_factory.cc, probing_demuxer
+    backends/
+      builtin/        CPU frame converter, PCM/text/PGS decoders, null sink,
+                      merging demuxer, and subtitle file parser
+      demuxers/       built-in format demuxers: audio/ (MP3/FLAC/WAV/ADTS/Ogg),
+                      avi/, flv/, mpegps/, legacy/ (shared indexed base),
+                      matroska/, mp4/, mp2t/, hls/, dash/ (MPD XML parser),
+                      and segmented/ (shared adaptive demuxer for HLS & DASH)
+      platform/
+        apple/        VideoToolbox/AudioToolbox decoders, CoreAudio output,
                       CVPixelBuffer conversion, NSURLSession HTTP(S)
-    backends/audio/   MP3, FLAC, WAV, ADTS and Ogg demuxers
-    backends/flv/     FLV (H.264/HEVC/AV1 + AAC, HTTP-FLV live) demuxer
-    backends/avi/     AVI/OpenDML demuxer
-    backends/mpegps/  MPEG-PS demuxer (MPEG-2; MP2/MP3/DVD AC-3)
-    backends/legacy/  shared indexed-demuxer base for FLV, AVI and MPEG-PS
-    backends/media_foundation/ Windows ASF reader and system MFT decoders
-    backends/matroska/ Matroska/WebM demuxer
-    backends/mp4/     MP4 demuxer and tx3g/WebVTT/IMSC subtitle support
-    backends/mp2t/    MPEG-TS demuxer
-    backends/hls/     HLS demuxer (TS, fMP4, AES-128)
-    backends/dash/    MPEG-DASH manifests (own XML parser), played by the
-                      HLS demuxer
-    backends/iconv/   subtitle character encoding conversion (macOS, iOS, Linux)
-    backends/android/ MediaCodec decoders, AAudio output, HttpURLConnection
+        android/      MediaCodec decoders, AAudio output, HttpURLConnection
                       HTTP(S), content://
-    backends/windows/ D3D11 video processor, WASAPI output, WinHTTP HTTP(S)
-    backends/linux/   PulseAudio (and PipeWire's pulse server) output, libpng
+        windows/      D3D11 video processor, WASAPI output, WinHTTP HTTP(S),
+                      and media_foundation/ (ASF reader and system MFT decoders)
+        linux/        PulseAudio (and PipeWire's pulse server) output, libpng
                       subtitle image decoding
-    api/              C API implementation
+        ffmpeg/       FFmpeg demuxer and decoders (Linux only)
+        iconv/        subtitle character encoding conversion (macOS, iOS, Linux)
+    api/              C API implementation (c_api.cc) and testing hooks (testing.cc)
   fuzz/               libFuzzer targets over the parsers (tool/fuzz.sh)
 examples/cli/         headless player for regression testing
 examples/glfw/        windowed player without Flutter (GLFW + Metal on macOS,

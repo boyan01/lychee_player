@@ -25,7 +25,7 @@ work="$root/build-ffmpeg/$platform"
 jobs="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}"
 license="LGPL version 2.1 or later"
 
-# Demux, decode and resample only what core/src/backends/ffmpeg plays: the
+# Demux, decode and resample only what core/src/backends/platform/ffmpeg plays: the
 # containers, codecs and protocols below, nothing else. To play a new
 # format, add it here and a file for it to tool/regression.sh, and check it
 # with FFMPEG_ROOT=third_party/ffmpeg/linux-x86_64 tool/regression.sh.

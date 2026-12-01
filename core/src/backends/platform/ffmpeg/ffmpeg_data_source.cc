@@ -24,8 +24,8 @@ namespace {
 
 // A read this far ahead of the last one reads on through the request
 // instead of starting a range request, as the system clients stream past
-// it (backends/apple/http_data_source.mm): TsDemuxer samples timestamps
-// every few hundred KB at open.
+// it (backends/platform/apple/http_data_source.mm): TsDemuxer samples
+// timestamps every few hundred KB at open.
 constexpr int64_t kSkipAhead = 1 << 20;
 // At least this much of what was read stays for reads back into it.
 constexpr size_t kKeepBehind = 1 << 20;

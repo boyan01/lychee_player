@@ -8,7 +8,7 @@ val sdkVersion = Regex("""(?m)^version: (\S+)""")
 tasks.withType<Zip>().matching { it.name == "sourceReleaseJar" }.configureEach {
     from(repoRoot.resolve("core/include")) { into("native/include") }
     from(repoRoot.resolve("core/src")) {
-        exclude("backends/ffmpeg/**")
+        exclude("backends/platform/ffmpeg/**")
         into("native/src")
     }
     from(file("src/main/cpp")) { into("native/jni") }

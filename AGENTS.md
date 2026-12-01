@@ -53,7 +53,7 @@ These are decisions, not accidents. Keep them unless the user changes them.
   MIT/BSD and build unconditionally without FFmpeg, using platform decoders
   and internal demuxers/subtitles/HTTP stacks. Only Linux builds and links
   LGPL FFmpeg (`core/CMakeLists.txt`). FFmpeg types and headers appear only
-  under `core/src/backends/ffmpeg/`. `media/` and `pipeline/` use the
+  under `core/src/backends/platform/ffmpeg/`. `media/` and `pipeline/` use the
   library's own types (`EncodedPacket`, `VideoConfig`, `VideoFrame`, ...).
   Backends are chosen in `assembly/factory.cc`.
 - **Frames leave as native handles** (`CVPixelBufferRef` today; D3D11
