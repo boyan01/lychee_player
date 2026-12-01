@@ -1,4 +1,4 @@
-#include "pipeline/next_item.h"
+#include "pipeline/player/next_item.h"
 
 #include <atomic>
 #include <condition_variable>

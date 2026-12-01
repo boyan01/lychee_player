@@ -1,4 +1,4 @@
-#include "pipeline/event_dispatcher.h"
+#include "pipeline/player/event_dispatcher.h"
 
 #include <atomic>
 #include <condition_variable>

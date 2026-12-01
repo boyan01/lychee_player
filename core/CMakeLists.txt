@@ -50,7 +50,7 @@ set(LYCHEE_SOURCES
   src/media/annexb.cc
   src/media/buffer_pool.cc
   src/media/codec.cc
-  src/media/decode_order_timestamps.cc
+  src/pipeline/video/decode_order_timestamps.cc
   src/media/cpu_frame_converter.cc
   src/media/merging_demuxer.cc
   src/media/frame_scaler.cc
@@ -62,29 +62,29 @@ set(LYCHEE_SOURCES
   src/media/subtitle_decoder.cc
   src/media/subtitle_file.cc
   src/media/text_subtitle_decoder.cc
-  src/pipeline/audio_gain.cc
-  src/pipeline/audio_renderer.cc
-  src/pipeline/audio_renderer_algorithm.cc
-  src/pipeline/audio_tap.cc
-  src/pipeline/event_dispatcher.cc
-  src/pipeline/external_subtitles.cc
-  src/pipeline/live_demuxer.cc
-  src/pipeline/live_timeline.cc
-  src/pipeline/loop_timeline.cc
+  src/pipeline/audio/audio_gain.cc
+  src/pipeline/audio/audio_renderer.cc
+  src/pipeline/audio/audio_renderer_algorithm.cc
+  src/pipeline/audio/audio_tap.cc
+  src/pipeline/player/event_dispatcher.cc
+  src/pipeline/player/external_subtitles.cc
+  src/pipeline/live/live_demuxer.cc
+  src/pipeline/live/live_timeline.cc
+  src/pipeline/player/loop_timeline.cc
   src/pipeline/media_clock.cc
-  src/pipeline/next_item.cc
-  src/pipeline/packet_history.cc
+  src/pipeline/player/next_item.cc
+  src/pipeline/live/packet_history.cc
   src/pipeline/packet_queue.cc
-  src/pipeline/player.cc
-  src/pipeline/player_stats.cc
+  src/pipeline/player/player.cc
+  src/pipeline/player/player_stats.cc
   src/pipeline/subtitle_renderer.cc
-  src/pipeline/track_selector.cc
-  src/pipeline/frame_rate_estimator.cc
+  src/pipeline/player/track_selector.cc
+  src/pipeline/video/frame_rate_estimator.cc
   src/pipeline/thumbnailer.cc
-  src/pipeline/video_cadence_estimator.cc
-  src/pipeline/video_renderer.cc
-  src/pipeline/video_renderer_algorithm.cc
-  src/pipeline/vsync_estimator.cc
+  src/pipeline/video/video_cadence_estimator.cc
+  src/pipeline/video/video_renderer.cc
+  src/pipeline/video/video_renderer_algorithm.cc
+  src/pipeline/video/vsync_estimator.cc
 )
 
 if(NOT ANDROID)

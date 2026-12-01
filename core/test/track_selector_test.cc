@@ -1,4 +1,4 @@
-#include "pipeline/track_selector.h"
+#include "pipeline/player/track_selector.h"
 
 #include "test.h"
 

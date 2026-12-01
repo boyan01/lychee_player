@@ -1,7 +1,7 @@
 #include <atomic>
 #include <thread>
 
-#include "pipeline/player.h"
+#include "pipeline/player/player.h"
 #include "test.h"
 
 namespace lychee {

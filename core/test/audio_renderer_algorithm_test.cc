@@ -1,4 +1,4 @@
-#include "pipeline/audio_renderer_algorithm.h"
+#include "pipeline/audio/audio_renderer_algorithm.h"
 
 #include <cmath>
 #include <memory>

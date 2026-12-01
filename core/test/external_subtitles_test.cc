@@ -1,4 +1,4 @@
-#include "pipeline/external_subtitles.h"
+#include "pipeline/player/external_subtitles.h"
 
 #include <algorithm>
 #include <atomic>

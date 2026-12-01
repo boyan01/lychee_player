@@ -18,7 +18,7 @@
 #include "base/time.h"
 #include "lychee/lychee.h"
 #include "media/factory.h"
-#include "pipeline/player.h"
+#include "pipeline/player/player.h"
 #include "pipeline/thumbnailer.h"
 
 using lychee::MediaType;

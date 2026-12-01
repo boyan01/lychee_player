@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "pipeline/player.h"
+#include "pipeline/player/player.h"
 
 struct lychee_player {
   // Not a unique_ptr: its reset() clears the pointer before ~Player joins

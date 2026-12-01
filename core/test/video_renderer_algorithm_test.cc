@@ -1,11 +1,11 @@
-#include "pipeline/video_renderer_algorithm.h"
+#include "pipeline/video/video_renderer_algorithm.h"
 
 #include <algorithm>
 #include <cmath>
 #include <map>
 #include <string>
 
-#include "pipeline/video_cadence_estimator.h"
+#include "pipeline/video/video_cadence_estimator.h"
 #include "test.h"
 
 namespace lychee {

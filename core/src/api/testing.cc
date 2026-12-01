@@ -10,9 +10,9 @@
 #include "media/annexb.h"
 #include "media/factory.h"
 #include "media/null_audio_sink.h"
-#include "pipeline/audio_renderer.h"
-#include "pipeline/player.h"
-#include "pipeline/video_renderer.h"
+#include "pipeline/audio/audio_renderer.h"
+#include "pipeline/player/player.h"
+#include "pipeline/video/video_renderer.h"
 
 extern "C" {
 

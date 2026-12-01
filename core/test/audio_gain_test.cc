@@ -1,9 +1,9 @@
-#include "pipeline/audio_gain.h"
+#include "pipeline/audio/audio_gain.h"
 
 #include <cmath>
 #include <vector>
 
-#include "pipeline/audio_tap.h"
+#include "pipeline/audio/audio_tap.h"
 #include "test.h"
 
 namespace lychee {

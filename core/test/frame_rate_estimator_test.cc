@@ -1,4 +1,4 @@
-#include "pipeline/frame_rate_estimator.h"
+#include "pipeline/video/frame_rate_estimator.h"
 
 #include <cmath>
 #include <cstdint>

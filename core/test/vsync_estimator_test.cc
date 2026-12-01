@@ -1,4 +1,4 @@
-#include "pipeline/vsync_estimator.h"
+#include "pipeline/video/vsync_estimator.h"
 
 #include <algorithm>
 #include <cstdlib>

@@ -10,7 +10,7 @@
 #include <optional>
 
 #include "media/encoded_packet.h"
-#include "pipeline/packet_history.h"
+#include "pipeline/live/packet_history.h"
 
 namespace lychee {
 

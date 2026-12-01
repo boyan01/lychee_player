@@ -1,4 +1,4 @@
-#include "pipeline/player_stats.h"
+#include "pipeline/player/player_stats.h"
 
 #include <string>
 #include <utility>
