@@ -27,19 +27,12 @@ else
   base_url="${LYCHEE_PREBUILT_URL:-$(value url "$manifest")}"
   frameworks="${DERIVED_FILE_DIR:?}/lychee_player/$tag"
   mkdir -p "$frameworks"
-  # v1.0.5 shipped the FFmpeg-free core as lychee_noffmpeg.xcframework.zip;
-  # newer releases ship only lychee.xcframework.zip.
-  if sha="$(value 'files.lychee_noffmpeg\.xcframework\.zip' "$manifest" 2>/dev/null)"; then
-    artifact=lychee_noffmpeg
-  else
-    artifact=lychee
-    sha="$(value 'files.lychee\.xcframework\.zip' "$manifest")"
-  fi
+  sha="$(value 'files.lychee\.xcframework\.zip' "$manifest")"
   archive="$frameworks/$sha.zip"
   if [ ! -f "$archive" ] || [ "$(/usr/bin/shasum -a 256 "$archive" | /usr/bin/cut -d' ' -f1)" != "$sha" ]; then
     /usr/bin/curl -fsSL --retry 3 --connect-timeout 15 \
-      -o "$archive.part" "$base_url/$tag/$artifact.xcframework.zip"
-    [ "$(/usr/bin/shasum -a 256 "$archive.part" | /usr/bin/cut -d' ' -f1)" = "$sha" ] || die "checksum mismatch for $artifact"
+      -o "$archive.part" "$base_url/$tag/lychee.xcframework.zip"
+    [ "$(/usr/bin/shasum -a 256 "$archive.part" | /usr/bin/cut -d' ' -f1)" = "$sha" ] || die "checksum mismatch for lychee"
     /bin/mv "$archive.part" "$archive"
   fi
   # Archives are immutable and app/target-local, never the shared pub cache.
@@ -47,7 +40,7 @@ else
     /usr/bin/unzip -oq "$archive" -d "$frameworks"
     /usr/bin/touch "$frameworks/$sha.complete"
   fi
-  xcframework="$frameworks/$artifact.xcframework"
+  xcframework="$frameworks/lychee.xcframework"
 fi
 
 output="${TARGET_BUILD_DIR:?}/$FRAMEWORKS_FOLDER_PATH"

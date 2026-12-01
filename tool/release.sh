@@ -265,12 +265,8 @@ text = package.read_text()
 m = re.search(r"let release = \(\n(.*?)\n\)\n", text, flags=re.S)
 if not m:
     sys.exit(f"release.sh: no release block in {package}")
-if "checksums:" in m.group(1):
-    block = (f'let release = (\n  url: "{data["url"]}/{tag}",\n'
-             f'  checksums: [\n    "lychee": "{files["lychee.xcframework.zip"]}",\n  ]\n)\n')
-else:
-    block = (f'let release = (\n  url: "{data["url"]}/{tag}",\n'
-             f'  checksum: "{files["lychee.xcframework.zip"]}"\n)\n')
+block = (f'let release = (\n  url: "{data["url"]}/{tag}",\n'
+         f'  checksum: "{files["lychee.xcframework.zip"]}"\n)\n')
 text = text[:m.start()] + block + text[m.end():]
 package.write_text(text)
 EOF

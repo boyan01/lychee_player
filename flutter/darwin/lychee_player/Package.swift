@@ -44,9 +44,6 @@ let bundledSDK = exists("Sources/LycheePlayer")
 
 // The release's xcframework, as ../../prebuilt.json pins it: unzipped in
 // Frameworks/ if present, else downloaded.
-// v1.0.5 shipped the FFmpeg-free core as lychee_noffmpeg.xcframework.zip
-// (containing lychee_noffmpeg.xcframework); newer releases ship only
-// lychee.xcframework.zip.
 func pinnedFramework() -> Target {
   struct Manifest: Decodable {
     let url: String
@@ -57,17 +54,16 @@ func pinnedFramework() -> Target {
   let manifest = try! JSONDecoder().decode(Manifest.self, from: data)
   let mirror = ProcessInfo.processInfo.environment["LYCHEE_PREBUILT_URL"] ?? ""
   let url = mirror.isEmpty ? manifest.url : mirror
-  let artifact = manifest.files["lychee_noffmpeg.xcframework.zip"] != nil ? "lychee_noffmpeg" : "lychee"
-  let xcframework = "\(artifact).xcframework"
+  let xcframework = "lychee.xcframework"
   let zip = "\(xcframework).zip"
   guard let checksum = manifest.files[zip] else {
     preconditionFailure("The pinned release has no \(zip)")
   }
   if exists("Frameworks/\(xcframework)") {
-    return .binaryTarget(name: artifact, path: "Frameworks/\(xcframework)")
+    return .binaryTarget(name: "lychee", path: "Frameworks/\(xcframework)")
   }
   return .binaryTarget(
-    name: artifact,
+    name: "lychee",
     url: "\(url)/\(manifest.tag)/\(zip)",
     checksum: checksum)
 }

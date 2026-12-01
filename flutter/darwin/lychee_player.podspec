@@ -24,9 +24,7 @@ else
   manifest = JSON.parse(File.read(File.join(__dir__, '..', 'prebuilt.json')))
   tag = manifest.fetch('tag')
   files = manifest.fetch('files')
-  # v1.0.5 shipped the FFmpeg-free core as lychee_noffmpeg.xcframework.zip;
-  # newer releases ship only lychee.xcframework.zip.
-  zip_name = files.key?('lychee_noffmpeg.xcframework.zip') ? 'lychee_noffmpeg.xcframework.zip' : 'lychee.xcframework.zip'
+  zip_name = 'lychee.xcframework.zip'
   sha = files.fetch(zip_name)
   identity = Digest::SHA256.hexdigest("#{zip_name}\n#{sha}")[0, 16]
   # Apps share pub's package directory. Different versions coexist;
@@ -50,12 +48,6 @@ else
         File.rename("#{zip}.part", zip)
       end
       system('unzip', '-oq', zip, '-d', framework_dir) or raise "lychee_player: cannot unzip #{zip_name}"
-      noffmpeg = File.join(framework_dir, 'lychee_noffmpeg.xcframework')
-      target = File.join(framework_dir, 'lychee.xcframework')
-      if Dir.exist?(noffmpeg)
-        FileUtils.rm_rf(target) if Dir.exist?(target)
-        File.rename(noffmpeg, target)
-      end
       File.write(File.join(framework_dir, '.complete'), '')
     end
   end

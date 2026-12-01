@@ -42,7 +42,7 @@ for slice in macos ios ios-simulator; do
   build="$work/$slice/build"
   cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SHARED_LIBS=ON -DLYCHEE_BUILD_EXAMPLES=OFF -DLYCHEE_BUILD_TESTS=OFF \
-    -DLYCHEE_WITH_FFMPEG=OFF -DCMAKE_SKIP_BUILD_RPATH=ON \
+    -DCMAKE_SKIP_BUILD_RPATH=ON \
     "${cmake_args[@]}" >"$work/$slice.log"
   cmake --build "$build" >>"$work/$slice.log" || { tail -30 "$work/$slice.log"; exit 1; }
 
