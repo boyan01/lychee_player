@@ -89,7 +89,7 @@ while IFS= read -r f; do
     core/src/backends/mp4/* | core/src/backends/matroska/* | core/src/backends/mp2t/* | \
       core/src/backends/hls/* | core/src/backends/dash/* | core/src/backends/audio/* | core/src/backends/flv/* | \
       core/src/backends/legacy/* | core/src/backends/avi/* | core/src/backends/mpegps/* | \
-      core/src/media/probing_demuxer.h | core/src/assembly/probing_demuxer.cc | \
+      core/src/assembly/probing_demuxer.* | \
       core/src/media/text_subtitle_decoder.* | core/src/media/annexb.* | core/fuzz/* | tool/fuzz.sh)
       mark core parsers ;;
     core/src/backends/apple/*) mark core apple ;;

@@ -1,6 +1,6 @@
 #define LOG_TAG "probe"
 
-#include "media/probing_demuxer.h"
+#include "assembly/probing_demuxer.h"
 
 #include <algorithm>
 #include <cstring>

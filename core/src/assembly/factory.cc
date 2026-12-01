@@ -11,40 +11,40 @@
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 
+#include "assembly/probing_demuxer.h"
 #include "backends/apple/apple_frame_converter.h"
 #include "backends/apple/at_audio_decoder.h"
 #include "backends/apple/core_audio_sink.h"
 #include "backends/apple/vt_video_decoder.h"
 #include "media/pgs_subtitle_decoder.h"
-#include "media/probing_demuxer.h"
 #include "media/text_subtitle_decoder.h"
 #elif defined(__ANDROID__)
 #include <android/native_window.h>
 
+#include "assembly/probing_demuxer.h"
 #include "backends/android/aaudio_sink.h"
 #include "backends/android/media_codec_audio_decoder.h"
 #include "backends/android/media_codec_video_decoder.h"
 #include "media/pgs_subtitle_decoder.h"
-#include "media/probing_demuxer.h"
 #include "media/text_subtitle_decoder.h"
 #elif defined(_WIN32)
 #include <unknwn.h>
 
+#include "assembly/probing_demuxer.h"
 #include "backends/media_foundation/mf_audio_decoder.h"
 #include "backends/media_foundation/mf_video_decoder.h"
 #include "backends/windows/wasapi_sink.h"
 #include "media/pgs_subtitle_decoder.h"
-#include "media/probing_demuxer.h"
 #include "media/text_subtitle_decoder.h"
 #elif defined(__linux__)
 #include "backends/linux/pulse_audio_sink.h"
 #if defined(LYCHEE_WITH_FFMPEG)
+#include "assembly/probing_demuxer.h"
 #include "backends/ffmpeg/ffmpeg_audio_decoder.h"
 #include "backends/ffmpeg/ffmpeg_common.h"
 #include "backends/ffmpeg/ffmpeg_demuxer.h"
 #include "backends/ffmpeg/ffmpeg_subtitle_decoder.h"
 #include "backends/ffmpeg/ffmpeg_video_decoder.h"
-#include "media/probing_demuxer.h"
 #endif
 #endif
 

@@ -1,5 +1,5 @@
-#ifndef LYCHEE_MEDIA_PROBING_DEMUXER_H_
-#define LYCHEE_MEDIA_PROBING_DEMUXER_H_
+#ifndef LYCHEE_ASSEMBLY_PROBING_DEMUXER_H_
+#define LYCHEE_ASSEMBLY_PROBING_DEMUXER_H_
 
 #include <atomic>
 #include <functional>
@@ -89,4 +89,4 @@ class ProbingDemuxer : public Demuxer {
 
 }  // namespace lychee
 
-#endif  // LYCHEE_MEDIA_PROBING_DEMUXER_H_
+#endif  // LYCHEE_ASSEMBLY_PROBING_DEMUXER_H_

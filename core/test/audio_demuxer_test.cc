@@ -2,13 +2,13 @@
 #include <cmath>
 #include <cstring>
 #include <vector>
+#include "assembly/probing_demuxer.h"
 #include "backends/audio/adts_demuxer.h"
 #include "backends/audio/flac_demuxer.h"
 #include "backends/audio/mp3_demuxer.h"
 #include "backends/audio/ogg_demuxer.h"
 #include "backends/audio/wav_demuxer.h"
 #include "media/pcm_audio_decoder.h"
-#include "media/probing_demuxer.h"
 #include "test.h"
 
 // NOLINTBEGIN(bugprone-throwing-static-initialization)
