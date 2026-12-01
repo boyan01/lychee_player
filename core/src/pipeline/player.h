@@ -16,6 +16,7 @@
 #include "media/demuxer.h"
 #include "media/error.h"
 #include "pipeline/audio_renderer.h"
+#include "pipeline/event_dispatcher.h"
 #include "pipeline/external_subtitles.h"
 #include "pipeline/live_demuxer.h"
 #include "pipeline/loop_timeline.h"
@@ -35,21 +36,6 @@ enum class PlayerState {
   kBuffering = 3,
   kEnded = 4,
   kError = 5,
-};
-
-// Values match lychee_event_type.
-enum class PlayerEvent {
-  kStateChanged = 1,
-  kPlayingChanged = 2,
-  kMediaInfo = 3,
-  kVideoSizeChanged = 4,
-  kSeekCompleted = 5,
-  kError = 6,
-  kTracksChanged = 7,
-  kSubtitleChanged = 8,
-  kSubtitleAdded = 9,
-  kVariantChanged = 10,
-  kItemChanged = 11,
 };
 
 struct PlayerConfig {
@@ -103,8 +89,7 @@ struct TrackInfo {
 // like a seek, but replace or flush only the renderer concerned.
 class Player {
  public:
-  using EventCallback =
-      void (*)(void* user_data, int32_t type, int64_t arg0, int64_t arg1);
+  using EventCallback = EventDispatcher::Callback;
 
   static constexpr double kMinRate = 0.25;
   static constexpr double kMaxRate = 4.0;
@@ -268,11 +253,6 @@ class Player {
   // would join the thread it runs on.
   bool OnControlThread() const;
   int64_t PositionLocked() const;
-  struct Event {
-    PlayerEvent type;
-    int64_t arg0;
-    int64_t arg1;
-  };
 
   // A requested stream per type; kUnchanged if none was requested.
   static constexpr int kUnchanged = -2;
@@ -461,7 +441,6 @@ class Player {
   bool StarvedLocked() const;
   void SetStateLocked(PlayerState state);
   void PostEventLocked(PlayerEvent type, int64_t arg0 = 0, int64_t arg1 = 0);
-  void DispatchEvents();
   void FailLocked(const std::string& error);
   // The streams of |media_info_| exposed as tracks.
   std::vector<int> TrackStreamsLocked() const;
@@ -539,12 +518,7 @@ class Player {
 
   mutable std::mutex mutex_;
   std::condition_variable condition_;
-  EventCallback event_callback_ = nullptr;
-  void* event_user_data_ = nullptr;
-  std::vector<Event> events_;
-  // Event callback calls in flight and completed, respectively.
-  bool dispatching_ = false;
-  uint64_t dispatched_events_ = 0;
+  EventDispatcher events_;
   PlayerState state_ = PlayerState::kIdle;
   bool play_when_ready_ = false;
   bool clock_running_ = false;

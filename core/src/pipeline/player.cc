@@ -249,7 +249,7 @@ void Player::StopPipeline() {
     live_change_ = LiveChange();
     video_stream_ = audio_stream_ = subtitle_stream_ = -1;
     generation_ = 0;
-    events_.clear();
+    events_.Clear();
     state_ = PlayerState::kIdle;
     clock_running_ = false;
     quit_ = false;
@@ -300,16 +300,7 @@ void Player::StopPipeline() {
 }
 
 void Player::SetEventCallback(EventCallback callback, void* user_data) {
-  std::unique_lock<std::mutex> lock(mutex_);
-  event_callback_ = callback;
-  event_user_data_ = user_data;
-  // Wait only for the call in flight, even if the new callback gets the
-  // next event before this thread wakes. From inside, do not wait for self.
-  if (dispatching_ && t_control_thread_player != this) {
-    const uint64_t dispatched = dispatched_events_;
-    condition_.wait(
-        lock, [this, dispatched] { return dispatched_events_ != dispatched; });
-  }
+  events_.SetCallback(callback, user_data);
 }
 
 bool Player::OnControlThread() const {
@@ -366,7 +357,7 @@ bool Player::Close() {
   // |open_mutex_|.
   const Player* control_thread_player = t_control_thread_player;
   t_control_thread_player = this;
-  DispatchEvents();
+  events_.Dispatch();
   t_control_thread_player = control_thread_player;
   return true;
 }
@@ -1807,7 +1798,7 @@ void Player::Run(const std::string& url) {
       FailLocked(error);
     }
   }
-  DispatchEvents();
+  events_.Dispatch();
   if (!prepared) {
     return;
   }
@@ -1970,13 +1961,14 @@ void Player::Run(const std::string& url) {
       condition_.notify_all();
     }
     UpdateState();
-    DispatchEvents();
+    events_.Dispatch();
     std::unique_lock<std::mutex> lock(mutex_);
     // Events from calls (play, pause, subtitles) go out at once.
     condition_.wait_for(
         lock, IdleLocked() ? kIdleControlPoll : kControlPoll, [this] {
           return quit_ || seek_pending_ || track_request_.pending() ||
-                 live_change_.pending() || advance_pending_ || !events_.empty();
+                 live_change_.pending() || advance_pending_ ||
+                 events_.HasPending();
         });
   }
   read_thread_.join();
@@ -3114,8 +3106,7 @@ bool Player::SettledForTesting(int64_t until) const {
   // can be seconds of virtual time: wait for it, or the caller sees them
   // late, as a cue shown from a time past its start. Likewise a subtitle
   // file still loading, whose cues would come in late.
-  if (!events_.empty() || dispatching_ ||
-      external_subtitles_.HasPendingLoads()) {
+  if (events_.IsBusy() || external_subtitles_.HasPendingLoads()) {
     return false;
   }
   // Likewise a next item opening while the read waits for it: the clock
@@ -3307,28 +3298,7 @@ void Player::SetStateLocked(PlayerState state) {
 }
 
 void Player::PostEventLocked(PlayerEvent type, int64_t arg0, int64_t arg1) {
-  events_.push_back({type, arg0, arg1});
-}
-
-void Player::DispatchEvents() {
-  std::vector<Event> events;
-  std::unique_lock<std::mutex> lock(mutex_);
-  events.swap(events_);
-  for (const Event& event : events) {
-    const EventCallback callback = event_callback_;
-    if (!callback) {
-      break;
-    }
-    void* const user_data = event_user_data_;
-    dispatching_ = true;
-    lock.unlock();
-    callback(user_data, static_cast<int32_t>(event.type), event.arg0,
-             event.arg1);
-    lock.lock();
-    dispatching_ = false;
-    ++dispatched_events_;
-    condition_.notify_all();
-  }
+  events_.Post(type, arg0, arg1);
 }
 
 void Player::FailLocked(const std::string& error) {
