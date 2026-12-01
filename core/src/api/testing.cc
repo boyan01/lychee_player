@@ -33,8 +33,7 @@ void lychee_testing_set_time(int64_t now_us) {
   lychee_testing_render_audio();
 }
 
-int32_t lychee_testing_player_settled(lychee_player* player,
-                                      int64_t until_us) {
+int32_t lychee_testing_player_settled(lychee_player* player, int64_t until_us) {
   return player->player->SettledForTesting(until_us) ? 1 : 0;
 }
 

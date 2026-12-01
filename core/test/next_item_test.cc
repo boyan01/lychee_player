@@ -108,10 +108,10 @@ class FakeDemuxer : public Demuxer {
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 TEST(NextItem, CanContinueGaplesslyChecksCompatibility) {
-  const MediaInfo current =
-      MakeMediaInfo(true, VideoCodec::kH264, 1280, 720, AudioCodec::kAAC, 48000);
-  const MediaInfo match =
-      MakeMediaInfo(true, VideoCodec::kH264, 1280, 720, AudioCodec::kAAC, 48000);
+  const MediaInfo current = MakeMediaInfo(true, VideoCodec::kH264, 1280, 720,
+                                          AudioCodec::kAAC, 48000);
+  const MediaInfo match = MakeMediaInfo(true, VideoCodec::kH264, 1280, 720,
+                                        AudioCodec::kAAC, 48000);
   std::string why;
   EXPECT_TRUE(CanContinueGaplessly(current, 0, 1, match, 0, &why));
 
@@ -120,18 +120,18 @@ TEST(NextItem, CanContinueGaplesslyChecksCompatibility) {
   EXPECT_TRUE(!CanContinueGaplessly(current, 0, 1, unseekable, 0, &why));
   EXPECT_EQ(why, "it cannot seek");
 
-  const MediaInfo audio_only = MakeMediaInfo(true, VideoCodec::kUnknown, 0, 0,
-                                             AudioCodec::kAAC, 48000);
+  const MediaInfo audio_only =
+      MakeMediaInfo(true, VideoCodec::kUnknown, 0, 0, AudioCodec::kAAC, 48000);
   EXPECT_TRUE(!CanContinueGaplessly(current, 0, 1, audio_only, -1, &why));
   EXPECT_EQ(why, "other kinds of tracks");
 
-  const MediaInfo diff_res =
-      MakeMediaInfo(true, VideoCodec::kH264, 1920, 1080, AudioCodec::kAAC, 48000);
+  const MediaInfo diff_res = MakeMediaInfo(true, VideoCodec::kH264, 1920, 1080,
+                                           AudioCodec::kAAC, 48000);
   EXPECT_TRUE(!CanContinueGaplessly(current, 0, 1, diff_res, 0, &why));
   EXPECT_EQ(why, "another video format");
 
-  const MediaInfo diff_audio =
-      MakeMediaInfo(true, VideoCodec::kH264, 1280, 720, AudioCodec::kAAC, 44100);
+  const MediaInfo diff_audio = MakeMediaInfo(true, VideoCodec::kH264, 1280, 720,
+                                             AudioCodec::kAAC, 44100);
   EXPECT_TRUE(!CanContinueGaplessly(current, 0, 1, diff_audio, 0, &why));
   EXPECT_EQ(why, "another audio format");
 }
@@ -150,10 +150,10 @@ TEST(NextItemLoader, JoinsRewindsAndDropsInvalidatedItems) {
 
   EXPECT_TRUE(loader.status() == NextItemLoader::Status::kNone);
 
-  const MediaInfo current =
-      MakeMediaInfo(true, VideoCodec::kH264, 1280, 720, AudioCodec::kAAC, 48000);
-  MediaInfo next_info =
-      MakeMediaInfo(true, VideoCodec::kH264, 1280, 720, AudioCodec::kAAC, 48000);
+  const MediaInfo current = MakeMediaInfo(true, VideoCodec::kH264, 1280, 720,
+                                          AudioCodec::kAAC, 48000);
+  MediaInfo next_info = MakeMediaInfo(true, VideoCodec::kH264, 1280, 720,
+                                      AudioCodec::kAAC, 48000);
   next_info.start_time = 500;
   auto demuxer = std::make_unique<FakeDemuxer>(next_info, /*ok=*/true);
   FakeDemuxer* raw_demuxer = demuxer.get();

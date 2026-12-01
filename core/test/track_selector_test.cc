@@ -89,7 +89,8 @@ TEST(TrackSelector, AudioGroupPairingAndVariantSwitchHistory) {
 
   int changed_variant = -1;
   int64_t changed_bw = 0;
-  EXPECT_TRUE(selector.ConsumeVariantChange(600, &changed_variant, &changed_bw));
+  EXPECT_TRUE(
+      selector.ConsumeVariantChange(600, &changed_variant, &changed_bw));
   EXPECT_EQ(changed_variant, 1);
   EXPECT_EQ(changed_bw, 2000000);
   EXPECT_TRUE(
