@@ -6,7 +6,6 @@
 
 #include "media/encoded_packet.h"
 #include "media/stream_info.h"
-#include "media/util/codec.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>

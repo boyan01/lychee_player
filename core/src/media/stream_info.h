@@ -9,9 +9,48 @@
 #include <vector>
 
 #include "base/time.h"
-#include "media/util/codec.h"
 
 namespace lychee {
+
+enum class MediaType { kUnknown, kVideo, kAudio, kSubtitle };
+
+enum class VideoCodec {
+  kUnknown,
+  kH264,
+  kHEVC,
+  kVP8,
+  kVP9,
+  kAV1,
+  kMPEG2,
+  kMPEG4,
+  kWMV1,
+  kWMV2,
+  kWMV3,
+  kVC1,
+  kOther,
+};
+
+enum class AudioCodec {
+  kUnknown,
+  kAAC,
+  kMP3,
+  kMP2,
+  kOpus,
+  kVorbis,
+  kFLAC,
+  kALAC,
+  kAC3,
+  kEAC3,
+  kPCM,
+  kWMA2,
+  kWMAPro,
+  kWMALossless,
+  kOther,
+};
+
+const char* MediaTypeName(MediaType type);
+const char* VideoCodecName(VideoCodec codec);
+const char* AudioCodecName(AudioCodec codec);
 
 // Backend specific codec parameters a demuxer can attach to a config, e.g.
 // the FFmpeg demuxer attaches AVCodecParameters so FFmpeg decoders can decode

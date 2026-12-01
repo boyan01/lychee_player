@@ -1,4 +1,4 @@
-#include "media/util/codec.h"
+#include "media/stream_info.h"
 
 namespace lychee {
 

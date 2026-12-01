@@ -53,7 +53,7 @@ add_library(lychee_parsers STATIC
   ${_src}/base/url.cc
   ${_src}/assembly/data_source_factory.cc
   ${_src}/media/util/annexb.cc
-  ${_src}/media/util/codec.cc
+  ${_src}/media/stream_info.cc
   ${_src}/media/data_source.cc
   ${_src}/media/util/elementary_stream.cc
   ${_src}/backends/builtin/pgs_subtitle_decoder.cc

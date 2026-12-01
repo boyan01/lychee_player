@@ -49,7 +49,7 @@ set(LYCHEE_SOURCES
   src/assembly/factory.cc
   src/media/util/annexb.cc
   src/media/util/buffer_pool.cc
-  src/media/util/codec.cc
+  src/media/stream_info.cc
   src/pipeline/video/decode_order_timestamps.cc
   src/backends/builtin/cpu_frame_converter.cc
   src/backends/builtin/merging_demuxer.cc
