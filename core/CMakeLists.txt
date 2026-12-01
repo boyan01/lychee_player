@@ -121,7 +121,10 @@ if(ANDROID)
     src/backends/mp2t/ts_parser.cc
     src/backends/mp2t/ts_reader.cc
     src/backends/mp4/mp4_demuxer.cc
+    src/backends/mp4/mp4_fragments.cc
+    src/backends/mp4/mp4_moov.cc
     src/backends/mp4/mp4_subtitle.cc
+    src/backends/mp4/mp4_types.cc
     src/assembly/probing_demuxer.cc
   )
 endif()
@@ -155,7 +158,10 @@ if(WIN32)
     src/backends/mp2t/ts_parser.cc
     src/backends/mp2t/ts_reader.cc
     src/backends/mp4/mp4_demuxer.cc
+    src/backends/mp4/mp4_fragments.cc
+    src/backends/mp4/mp4_moov.cc
     src/backends/mp4/mp4_subtitle.cc
+    src/backends/mp4/mp4_types.cc
     src/assembly/probing_demuxer.cc
   )
 endif()
@@ -189,7 +195,10 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
     src/backends/mp2t/ts_parser.cc
     src/backends/mp2t/ts_reader.cc
     src/backends/mp4/mp4_demuxer.cc
+    src/backends/mp4/mp4_fragments.cc
+    src/backends/mp4/mp4_moov.cc
     src/backends/mp4/mp4_subtitle.cc
+    src/backends/mp4/mp4_types.cc
     src/media/data_source.cc
     src/media/elementary_stream.cc
   )
@@ -224,7 +233,10 @@ if(APPLE)
     src/backends/mp2t/ts_parser.cc
     src/backends/mp2t/ts_reader.cc
     src/backends/mp4/mp4_demuxer.cc
+    src/backends/mp4/mp4_fragments.cc
+    src/backends/mp4/mp4_moov.cc
     src/backends/mp4/mp4_subtitle.cc
+    src/backends/mp4/mp4_types.cc
     src/assembly/probing_demuxer.cc
   )
   if(IOS)
