@@ -12,8 +12,8 @@
 import PackageDescription
 
 let release = (
-  url: "",
-  checksum: ""
+  url: "https://github.com/boyan01/lychee_player/releases/download/v2.0.0",
+  checksum: "2cc86c50b9fe2dc9a5d2ae45297e6458cad82af38f986c8032fc7bcf7ff74197"
 )
 
 let package = Package(

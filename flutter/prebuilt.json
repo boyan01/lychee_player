@@ -1,24 +1,13 @@
 {
   "url": "https://github.com/boyan01/lychee_player/releases/download",
-  "tag": "v1.0.5",
+  "tag": "v2.0.0",
   "files": {
-    "lychee.xcframework.zip": "8cb3f28c0bfe31cfd8e9c8138daca331d33c2260dac6990f7800925cb9afb537",
-    "libavformat.xcframework.zip": "3c738e4f93fbaf3000a6ac6ffa5c756530534ab61677975c1051e8121363fc99",
-    "libavcodec.xcframework.zip": "1f51a137a91c8637d85970c9cabec8fbd77aa5dd86b5eb98c793e3867724e3d7",
-    "libswresample.xcframework.zip": "7f8afeef4af5cae7c517bb85d373eeebcd209ca0a88958151c1d1068c8e470b9",
-    "libswscale.xcframework.zip": "3dd0e38560f788877b1fa58746dd229472c1df2c57c468a0c978e380ee8035f0",
-    "libavutil.xcframework.zip": "b13102c0276ff6947bd2e265fd89586003be00dc902efd559bf43a999aa8ccdb",
-    "lychee_noffmpeg.xcframework.zip": "70dc4196e03239713188e8194597f1e6be86efdd1f9dcfb9592c04ab59ad6e8d",
-    "lychee-1.0.5.aar": "e1b3737b6c288600e1a79653177b235f31de1a73cdcea623f28be7af99cbb964",
-    "lychee-1.0.5.pom": "4463c857a3e03585d44bae7f98d074651ca2830c6b12d780e56d2979a33df1e2",
-    "lychee-ffmpeg-1.0.5.aar": "f12adc4ab35de09b5a035d9108df39cf91f63f30ece5e6511a54698b9596b0e0",
-    "lychee-ffmpeg-1.0.5.pom": "fc12874551d83e31665787c3a983305c8c0538591cfb58f60f445c27fc8e45ac",
-    "lychee-1.0.5-sources.jar": "478147fb3c98224a463011ead2dde2ab6cc32d09e58ce2e6f6b9d863a8190958",
-    "lychee-1.0.5-javadoc.jar": "12be5e4e259b8d88c94ab4092c0337120b567a7e1878909206b16e3cae8f78fe",
-    "lychee-ffmpeg-1.0.5-sources.jar": "25ccb0109f8db1e53c6e01d2d7c0a717d2f14645e86f0aaab5114725d9d17a5a",
-    "lychee-ffmpeg-1.0.5-javadoc.jar": "178fbba2261073e9a408d6fd45620defc757f71d6422782b2986c0155e58630a",
-    "ffmpeg-windows-x86_64.zip": "e038dfaaf792540db46d8f7e5f4bb803cb5d3aefea494c68c61d928569422168",
-    "ffmpeg-linux-x86_64.tar.xz": "8b115f4bc13fa2f698706f206a551e5f07a865a306d561de50834af7595318fe",
-    "ffmpeg-linux-arm64.tar.xz": "b0b3ce6e4774a85b9c4aa45c680d81743ecf37ac99ddff4795ccc6521ccc9b19"
+    "lychee.xcframework.zip": "2cc86c50b9fe2dc9a5d2ae45297e6458cad82af38f986c8032fc7bcf7ff74197",
+    "lychee-2.0.0.aar": "210de7f4834d339446575e026aba939d89f01b81e37188480fed46a7933d7e5d",
+    "lychee-2.0.0.pom": "c6c65fa11b499e0862a1c8e2257f6b85dc57ab137fbbcb0cb9d9f7b96f4cbef5",
+    "lychee-2.0.0-sources.jar": "1abf490e01e4c1754edd4753424913226814677a385042e81debd93a5d65aaa0",
+    "lychee-2.0.0-javadoc.jar": "aebd42e417a89d2683e188ef8f8636558dfb1d7b1ec6d6d005ee101ee4799b33",
+    "ffmpeg-linux-x86_64.tar.xz": "602f1594f90261a7b53acd8f7079b5d6fe0258988d596ceb2714382036732893",
+    "ffmpeg-linux-arm64.tar.xz": "2b2930b651a977126f248c0d6aa06df6c4d8840a00a50fd3c789319187f2faa6"
   }
 }
