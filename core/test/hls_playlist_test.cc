@@ -7,7 +7,7 @@
 
 namespace lychee {
 
-TEST(MediaPlaylist, ResolvesUrls) {
+TEST(HlsPlaylist, ResolvesUrls) {
   const std::string base = "http://a.example/b/c/index.m3u8?token=1";
   EXPECT_EQ(ResolveUrl(base, "seg0.ts"),
             std::string("http://a.example/b/c/seg0.ts"));
@@ -31,7 +31,7 @@ TEST(MediaPlaylist, ResolvesUrls) {
             std::string("file:///tmp/hls/s.ts"));
 }
 
-TEST(MediaPlaylist, ParsesMediaPlaylists) {
+TEST(HlsPlaylist, ParsesMediaPlaylists) {
   const std::string text =
       "\xEF\xBB\xBF#EXTM3U\r\n"
       "#EXT-X-VERSION:4\n"
@@ -122,7 +122,7 @@ TEST(MediaPlaylist, ParsesMediaPlaylists) {
   EXPECT_TRUE(!ParseHlsPlaylist("", "x", &playlist, &error));
 }
 
-TEST(MediaPlaylist, PicksVariants) {
+TEST(HlsPlaylist, PicksVariants) {
   const std::string text =
       "#EXTM3U\n"
       "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",URI=\"audio.m3u8\","
@@ -191,7 +191,7 @@ TEST(MediaPlaylist, PicksVariants) {
 
 // Test registration allocates before main, as the existing TESTs do.
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-TEST(MediaPlaylist, BoundsCopiesOfLongUrls) {
+TEST(HlsPlaylist, BoundsCopiesOfLongUrls) {
   // A key URI of 1 MB, which each of 200 short entries would copy.
   std::string text = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"" +
                      std::string(1 << 20, 'k') + "\"\n";
@@ -214,7 +214,7 @@ TEST(MediaPlaylist, BoundsCopiesOfLongUrls) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-TEST(MediaPlaylist, RefusesReferencesItMayNotOpen) {
+TEST(HlsPlaylist, RefusesReferencesItMayNotOpen) {
   MediaPlaylist playlist;
   std::string error;
   const std::string remote = "https://cdn.example/live/index.m3u8";
@@ -242,7 +242,7 @@ TEST(MediaPlaylist, RefusesReferencesItMayNotOpen) {
   EXPECT_EQ(playlist.segments.size(), 2u);
 }
 
-TEST(MediaPlaylist, Detects) {
+TEST(HlsPlaylist, Detects) {
   const char playlist[] = "#EXTM3U\n#EXT-X-VERSION:3\n";
   const char bom[] = "\xEF\xBB\xBF#EXTM3U\n";
   const char other[] = "#EXT-X-VERSION:3\n";
@@ -255,7 +255,7 @@ TEST(MediaPlaylist, Detects) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-TEST(MediaPlaylist, ParsesWebVtt) {
+TEST(HlsPlaylist, ParsesWebVtt) {
   int64_t mpegts = -1;
   std::vector<WebVttCue> cues;
   EXPECT_TRUE(ParseSegmentedWebVtt(
