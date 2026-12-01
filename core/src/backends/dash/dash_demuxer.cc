@@ -20,9 +20,9 @@ constexpr int64_t kMaxIndexBytes = 1 << 20;
 }  // namespace
 
 DashDemuxer::DashDemuxer() {
-  set_format_name("dash");
-  set_playlist_source(
-      [this](const std::string& url, HlsPlaylist* playlist,
+  demuxer_.set_format_name("dash");
+  demuxer_.set_playlist_source(
+      [this](const std::string& url, MediaPlaylist* playlist,
              std::string* error) { return Playlist(url, playlist, error); });
 }
 
@@ -42,59 +42,6 @@ bool DashDemuxer::Detect(const uint8_t* data, size_t size) {
          head.find(":MPD ") != std::string_view::npos;
 }
 
-bool DashDemuxer::Fetch(const std::string& url,
-                        int64_t offset,
-                        int64_t length,
-                        std::string* data,
-                        std::string* error) {
-  std::unique_ptr<DataSource> source = opener()(url, error);
-  if (!source) {
-    return false;
-  }
-  {
-    std::lock_guard<std::mutex> lock(fetch_mutex_);
-    if (aborted_) {
-      *error = "aborted";
-      return false;
-    }
-    fetching_ = source.get();
-  }
-  const int64_t limit = length >= 0 ? length : kMaxManifestBytes + 1;
-  const int64_t begin = std::max<int64_t>(offset, 0);
-  uint8_t chunk[16384];
-  bool ok = true;
-  while (static_cast<int64_t>(data->size()) < limit) {
-    const size_t want = static_cast<size_t>(std::min<int64_t>(
-        sizeof(chunk), limit - static_cast<int64_t>(data->size())));
-    const int64_t n =
-        source->Read(begin + static_cast<int64_t>(data->size()), chunk, want);
-    if (n < 0) {
-      *error = url + ": " + source->error();
-      ok = false;
-      break;
-    }
-    if (n == 0) {
-      break;
-    }
-    data->append(reinterpret_cast<const char*>(chunk), static_cast<size_t>(n));
-  }
-  if (ok && length < 0 &&
-      static_cast<int64_t>(data->size()) > kMaxManifestBytes) {
-    *error = url + ": manifest too large";
-    ok = false;
-  }
-  if (ok && length >= 0 && static_cast<int64_t>(data->size()) < length) {
-    *error = url + ": the range ends early";
-    ok = false;
-  }
-  if (ok && length < 0 && !source->url().empty()) {
-    url_ = source->url();
-  }
-  std::lock_guard<std::mutex> lock(fetch_mutex_);
-  fetching_ = nullptr;
-  return ok;
-}
-
 bool DashDemuxer::Open(const std::string& url, std::string* error) {
   return Open(nullptr, url, error);
 }
@@ -104,47 +51,17 @@ bool DashDemuxer::Open(std::unique_ptr<DataSource> source,
                        std::string* error) {
   url_ = url;
   std::string text;
-  if (source) {
-    // The probe's source: read where it is, as a fetch would.
-    {
-      std::lock_guard<std::mutex> lock(fetch_mutex_);
-      fetching_ = source.get();
-      if (aborted_) {
-        source->Interrupt();
-      }
-    }
-    uint8_t chunk[16384];
-    bool failed = false;
-    for (;;) {
-      const int64_t n =
-          source->Read(static_cast<int64_t>(text.size()), chunk, sizeof(chunk));
-      if (n < 0) {
-        *error = url + ": " + source->error();
-        failed = true;
-        break;
-      }
-      if (n == 0) {
-        break;
-      }
-      text.append(reinterpret_cast<const char*>(chunk), static_cast<size_t>(n));
-      if (static_cast<int64_t>(text.size()) > kMaxManifestBytes) {
-        *error = url + ": manifest too large";
-        failed = true;
-        break;
-      }
-    }
-    if (!source->url().empty()) {
-      url_ = source->url();
-    }
-    {
-      std::lock_guard<std::mutex> lock(fetch_mutex_);
-      fetching_ = nullptr;
-    }
-    if (failed) {
-      return false;
-    }
-  } else if (!Fetch(url, -1, -1, &text, error)) {
+  std::string final_url;
+  const bool loaded =
+      source ? demuxer_.ReadSource(std::move(source), url, kMaxManifestBytes,
+                                   "manifest", &text, &final_url, error)
+             : demuxer_.FetchBytes(url, -1, -1, kMaxManifestBytes, "manifest",
+                                   &text, &final_url, error);
+  if (!loaded) {
     return false;
+  }
+  if (!final_url.empty()) {
+    url_ = final_url;
   }
   if (!ParseMpd(text, url_, &manifest_, error)) {
     return false;
@@ -195,7 +112,7 @@ bool DashDemuxer::Open(std::unique_ptr<DataSource> source,
     }
     for (size_t r = 0; r < set.representations.size(); ++r) {
       const DashRepresentation& rep = set.representations[r];
-      HlsVariant variant;
+      MediaVariant variant;
       variant.url = name(s, r);
       variant.bandwidth = rep.bandwidth;
       variant.width = rep.width;
@@ -212,7 +129,7 @@ bool DashDemuxer::Open(std::unique_ptr<DataSource> source,
     for (size_t s = 0; s < manifest_.adaptation_sets.size(); ++s) {
       const DashAdaptationSet& set = manifest_.adaptation_sets[s];
       if (set.type == DashAdaptationSet::Type::kAudio) {
-        HlsVariant variant;
+        MediaVariant variant;
         const size_t r = best(set);
         variant.url = name(s, r);
         variant.bandwidth = set.representations[r].bandwidth;
@@ -229,14 +146,14 @@ bool DashDemuxer::Open(std::unique_ptr<DataSource> source,
     if (static_cast<int>(s) == audio_variant_set) {
       continue;
     }
-    HlsRendition rendition;
+    MediaRendition rendition;
     if (set.type == DashAdaptationSet::Type::kAudio) {
-      rendition.type = HlsRendition::Type::kAudio;
+      rendition.type = MediaRendition::Type::kAudio;
       rendition.group = "audio";
       rendition.is_default = set.main;
       rendition.url = name(s, best(set));
     } else if (set.type == DashAdaptationSet::Type::kText) {
-      rendition.type = HlsRendition::Type::kSubtitles;
+      rendition.type = MediaRendition::Type::kSubtitles;
       rendition.group = "text";
       rendition.forced = set.forced;
       rendition.url = name(s, 0);
@@ -255,11 +172,11 @@ bool DashDemuxer::Open(std::unique_ptr<DataSource> source,
   LOGI("%zu adaptation sets, %zu variants, %zu renditions",
        manifest_.adaptation_sets.size(), master_.variants.size(),
        master_.renditions.size());
-  return HlsDemuxer::Open(nullptr, url_, error);
+  return demuxer_.Open(nullptr, url_, error);
 }
 
 bool DashDemuxer::Playlist(const std::string& url,
-                           HlsPlaylist* playlist,
+                           MediaPlaylist* playlist,
                            std::string* error) {
   if (url == url_) {
     *playlist = master_;
@@ -283,8 +200,9 @@ bool DashDemuxer::Playlist(const std::string& url,
       return false;
     }
     std::string data;
-    if (!Fetch(rep.base_url, segments.index_offset, segments.index_length,
-               &data, error)) {
+    if (!demuxer_.FetchBytes(rep.base_url, segments.index_offset,
+                             segments.index_length, kMaxIndexBytes, "sidx",
+                             &data, nullptr, error)) {
       return false;
     }
     if (!ParseSidx(reinterpret_cast<const uint8_t*>(data.data()), data.size(),
@@ -299,27 +217,6 @@ bool DashDemuxer::Playlist(const std::string& url,
     return false;
   }
   return true;
-}
-
-void DashDemuxer::Interrupt() {
-  {
-    std::lock_guard<std::mutex> lock(fetch_mutex_);
-    if (fetching_) {
-      fetching_->Interrupt();
-    }
-  }
-  HlsDemuxer::Interrupt();
-}
-
-void DashDemuxer::Abort() {
-  {
-    std::lock_guard<std::mutex> lock(fetch_mutex_);
-    aborted_ = true;
-    if (fetching_) {
-      fetching_->Interrupt();
-    }
-  }
-  HlsDemuxer::Abort();
 }
 
 }  // namespace lychee

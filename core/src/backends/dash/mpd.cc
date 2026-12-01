@@ -532,7 +532,7 @@ bool DashMediaPlaylist(const DashRepresentation& representation,
                        DashAdaptationSet::Type type,
                        int64_t duration,
                        const std::vector<DashSubsegment>& index,
-                       HlsPlaylist* playlist,
+                       MediaPlaylist* playlist,
                        std::string* error) {
   *playlist = {};
   playlist->ended = true;
@@ -541,7 +541,7 @@ bool DashMediaPlaylist(const DashRepresentation& representation,
   const bool vtt = representation.mime_type == "text/vtt";
   if (type == DashAdaptationSet::Type::kText && vtt) {
     // A sidecar file: one segment, its cues on the Period's timeline.
-    HlsSegment segment;
+    MediaSegment segment;
     segment.url = representation.base_url;
     segment.duration = duration != kNoTimestamp ? duration : 0;
     playlist->segments.push_back(segment);
@@ -550,11 +550,11 @@ bool DashMediaPlaylist(const DashRepresentation& representation,
   }
   // Segments of fragmented MP4 start after their initialization; TS and
   // self-initializing ones carry it.
-  HlsMap map;
+  SegmentMap map;
   bool initialization = false;
   auto add = [&](const std::string& url, int64_t offset, int64_t length,
                  int64_t micros, int64_t number) {
-    HlsSegment segment;
+    MediaSegment segment;
     segment.url = url;
     segment.offset = offset;
     segment.length = length;

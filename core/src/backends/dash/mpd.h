@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-#include "backends/hls/hls_playlist.h"
+#include "backends/segmented/segmented_playlist.h"
 #include "base/time.h"
 #include "media/stream_info.h"
 
@@ -132,7 +132,7 @@ bool DashMediaPlaylist(const DashRepresentation& representation,
                        DashAdaptationSet::Type type,
                        int64_t duration,
                        const std::vector<DashSubsegment>& index,
-                       HlsPlaylist* playlist,
+                       MediaPlaylist* playlist,
                        std::string* error);
 
 }  // namespace lychee

@@ -113,6 +113,9 @@ if(ANDROID)
     src/backends/dash/xml.cc
     src/backends/hls/hls_demuxer.cc
     src/backends/hls/hls_playlist.cc
+    src/backends/segmented/segment_reader.cc
+    src/backends/segmented/segmented_demuxer.cc
+    src/backends/segmented/segmented_playlist.cc
     src/backends/matroska/matroska_demuxer.cc
     src/backends/mp2t/ts_demuxer.cc
     src/backends/mp2t/ts_parser.cc
@@ -143,6 +146,9 @@ if(WIN32)
     src/backends/dash/xml.cc
     src/backends/hls/hls_demuxer.cc
     src/backends/hls/hls_playlist.cc
+    src/backends/segmented/segment_reader.cc
+    src/backends/segmented/segmented_demuxer.cc
+    src/backends/segmented/segmented_playlist.cc
     src/backends/matroska/matroska_demuxer.cc
     src/media/elementary_stream.cc
     src/backends/mp2t/ts_demuxer.cc
@@ -172,6 +178,9 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
     src/backends/ffmpeg/ffmpeg_video_decoder.cc
     src/backends/hls/hls_demuxer.cc
     src/backends/hls/hls_playlist.cc
+    src/backends/segmented/segment_reader.cc
+    src/backends/segmented/segmented_demuxer.cc
+    src/backends/segmented/segmented_playlist.cc
     src/backends/iconv/text_encoding.cc
     src/backends/linux/pulse_audio_sink.cc
     src/backends/linux/subtitle_image.cc
@@ -206,6 +215,9 @@ if(APPLE)
     src/backends/dash/xml.cc
     src/backends/hls/hls_demuxer.cc
     src/backends/hls/hls_playlist.cc
+    src/backends/segmented/segment_reader.cc
+    src/backends/segmented/segmented_demuxer.cc
+    src/backends/segmented/segmented_playlist.cc
     src/backends/matroska/matroska_demuxer.cc
     src/media/elementary_stream.cc
     src/backends/mp2t/ts_demuxer.cc

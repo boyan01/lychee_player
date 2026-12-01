@@ -34,6 +34,9 @@ add_library(lychee_parsers STATIC
   ${_src}/backends/dash/xml.cc
   ${_src}/backends/hls/hls_demuxer.cc
   ${_src}/backends/hls/hls_playlist.cc
+  ${_src}/backends/segmented/segment_reader.cc
+  ${_src}/backends/segmented/segmented_demuxer.cc
+  ${_src}/backends/segmented/segmented_playlist.cc
   ${_src}/backends/matroska/matroska_demuxer.cc
   ${_src}/backends/mp2t/ts_demuxer.cc
   ${_src}/backends/mp2t/ts_parser.cc

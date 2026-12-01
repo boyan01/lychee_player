@@ -165,7 +165,7 @@ TEST(Dash, ParsesManifests) {
   EXPECT_TRUE(text.forced);
 
   // A SegmentTimeline: t from the first S, r="-1" up to the end.
-  HlsPlaylist playlist;
+  MediaPlaylist playlist;
   ASSERT_TRUE(DashMediaPlaylist(video.representations[0], video.type,
                                 manifest.duration, {}, &playlist, &error));
   EXPECT_TRUE(playlist.ended);
@@ -237,7 +237,7 @@ TEST(Dash, RepeatsToThePeriodEndOnTheSampleTimeline) {
   ASSERT_EQ(manifest.adaptation_sets.size(), 1u);
   const auto& video = manifest.adaptation_sets[0];
   ASSERT_EQ(video.representations.size(), 1u);
-  HlsPlaylist playlist;
+  MediaPlaylist playlist;
   ASSERT_TRUE(DashMediaPlaylist(video.representations[0], video.type,
                                 manifest.duration, {}, &playlist, &error));
   // The Period ends at tick 18.5, so the segment at tick 18 overlaps it.
@@ -291,7 +291,7 @@ TEST(Dash, RefusesWhatItCannotPlay) {
                "<Representation id='1'/></AdaptationSet></Period></MPD>",
                "x", &manifest, &error));
   EXPECT_TRUE(manifest.dynamic);
-  HlsPlaylist playlist;
+  MediaPlaylist playlist;
   // No segment information for fragmented MP4.
   EXPECT_FALSE(DashMediaPlaylist(manifest.adaptation_sets[0].representations[0],
                                  DashAdaptationSet::Type::kVideo, kNoTimestamp,
