@@ -30,9 +30,9 @@ class SegmentedDemuxer : public Demuxer {
 
   const char* name() const override { return format_name_; }
   bool Open(const std::string& url, std::string* error) override;
-  bool Open(std::unique_ptr<DataSource> source,
-            const std::string& url,
-            std::string* error);
+  virtual bool Open(std::unique_ptr<DataSource> source,
+                    const std::string& url,
+                    std::string* error);
   const MediaInfo& media_info() const override { return media_info_; }
   bool ConfigureStream(int stream) override;
   void ClearInterrupt() override;
@@ -60,6 +60,8 @@ class SegmentedDemuxer : public Demuxer {
   void set_clock(Clock clock) { clock_ = std::move(clock); }
 
   void set_refuse_subtitles(bool refuse) { refuse_subtitles_ = refuse; }
+
+ protected:
   void set_format_name(const char* name) { format_name_ = name; }
 
   using PlaylistSource = std::function<bool(const std::string& url,
@@ -77,8 +79,8 @@ class SegmentedDemuxer : public Demuxer {
     playlist_parser_ = std::move(parser);
   }
 
-  // Tracked fetch helpers exposed for playlist/manifest hosts (e.g. DASH MPD
-  // and sidx fetches) so Interrupt()/Abort() cancel them uniformly.
+  // Tracked fetch helpers exposed for playlist/manifest subclasses (e.g. DASH
+  // MPD and sidx fetches) so Interrupt()/Abort() cancel them uniformly.
   bool ReadSource(std::unique_ptr<DataSource> source,
                   const std::string& url,
                   int64_t max_bytes,

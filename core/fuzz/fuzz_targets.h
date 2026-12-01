@@ -266,9 +266,9 @@ inline void FuzzHlsPlaylist(const uint8_t* data, size_t size) {
   std::string error;
   for (const char* base :
        {"http://a.example/b/c/index.m3u8?t=1", "/tmp/b/index.m3u8"}) {
-    HlsPlaylist playlist;
+    MediaPlaylist playlist;
     if (ParseHlsPlaylist(text, base, &playlist, &error)) {
-      PickHlsVariant(playlist.variants);
+      PickSegmentedVariant(playlist.variants);
     }
   }
 }
@@ -376,7 +376,7 @@ inline void FuzzDashMpd(const uint8_t* data, size_t size) {
     }
     for (const DashAdaptationSet& set : manifest.adaptation_sets) {
       for (const DashRepresentation& representation : set.representations) {
-        HlsPlaylist playlist;
+        MediaPlaylist playlist;
         DashMediaPlaylist(representation, set.type, manifest.duration, index,
                           &playlist, &error);
       }

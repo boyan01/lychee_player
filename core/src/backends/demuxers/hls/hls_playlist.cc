@@ -143,21 +143,21 @@ bool ParseIv(const std::string& text, uint8_t iv[16]) {
   return true;
 }
 
-HlsKey ParseKey(const std::string& text, const std::string& base_url) {
+SegmentKey ParseKey(const std::string& text, const std::string& base_url) {
   auto attributes = ParseAttributes(text);
-  HlsKey key;
+  SegmentKey key;
   const std::string& method = attributes["METHOD"];
   if (method == "NONE") {
     return key;
   }
-  key.method =
-      method == "AES-128" ? HlsKey::Method::kAes128 : HlsKey::Method::kOther;
+  key.method = method == "AES-128" ? SegmentKey::Method::kAes128
+                                   : SegmentKey::Method::kOther;
   key.url = ResolveUrl(base_url, attributes["URI"]);
   auto iv = attributes.find("IV");
   if (iv != attributes.end()) {
     key.has_iv = ParseIv(iv->second, key.iv);
     if (!key.has_iv) {
-      key.method = HlsKey::Method::kOther;  // Not one that can be used.
+      key.method = SegmentKey::Method::kOther;  // Not one that can be used.
     }
   }
   return key;
@@ -167,20 +167,20 @@ HlsKey ParseKey(const std::string& text, const std::string& base_url) {
 
 bool ParseHlsPlaylist(const std::string& text,
                       const std::string& base_url,
-                      HlsPlaylist* playlist,
+                      MediaPlaylist* playlist,
                       std::string* error) {
-  *playlist = HlsPlaylist();
+  *playlist = MediaPlaylist();
   bool first = true;
   bool pending_variant = false;
-  HlsVariant variant;
+  MediaVariant variant;
   int64_t duration = -1;
   int64_t range_length = -1;
   int64_t range_offset = -1;
   int64_t discontinuity_base = 0;
   int64_t discontinuities = 0;
-  HlsKey key;
+  SegmentKey key;
   bool initialization = false;
-  HlsMap map;
+  SegmentMap map;
   size_t url_bytes = 0;
   // A URL the playlist may not make the player open fails all of it.
   auto refused = [&](const std::string& url) {
@@ -214,7 +214,7 @@ bool ParseHlsPlaylist(const std::string& text,
     }
     if (StartsWith(line, "#EXT-X-STREAM-INF:")) {
       auto attributes = ParseAttributes(line.substr(18));
-      variant = HlsVariant();
+      variant = MediaVariant();
       variant.bandwidth = ParseInteger(attributes["BANDWIDTH"]);
       variant.codecs = attributes["CODECS"];
       variant.audio = attributes["AUDIO"];
@@ -234,12 +234,12 @@ bool ParseHlsPlaylist(const std::string& text,
       playlist->master = true;
     } else if (StartsWith(line, "#EXT-X-MEDIA:")) {
       auto attributes = ParseAttributes(line.substr(13));
-      HlsRendition rendition;
+      MediaRendition rendition;
       const std::string& type = attributes["TYPE"];
-      rendition.type = type == "AUDIO"       ? HlsRendition::Type::kAudio
-                       : type == "VIDEO"     ? HlsRendition::Type::kVideo
-                       : type == "SUBTITLES" ? HlsRendition::Type::kSubtitles
-                                             : HlsRendition::Type::kOther;
+      rendition.type = type == "AUDIO"       ? MediaRendition::Type::kAudio
+                       : type == "VIDEO"     ? MediaRendition::Type::kVideo
+                       : type == "SUBTITLES" ? MediaRendition::Type::kSubtitles
+                                             : MediaRendition::Type::kOther;
       rendition.group = attributes["GROUP-ID"];
       rendition.name = attributes["NAME"];
       rendition.language = attributes["LANGUAGE"];
@@ -283,13 +283,13 @@ bool ParseHlsPlaylist(const std::string& text,
       key = ParseKey(line.substr(11), base_url);
       // Only AES-128 keys are fetched (SAMPLE-AES ones are skd:// and the
       // like, for a DRM system).
-      if (key.method == HlsKey::Method::kAes128 && refused(key.url)) {
+      if (key.method == SegmentKey::Method::kAes128 && refused(key.url)) {
         return false;
       }
     } else if (StartsWith(line, "#EXT-X-MAP:")) {
       auto attributes = ParseAttributes(line.substr(11));
       initialization = true;
-      map = HlsMap();
+      map = SegmentMap();
       map.url = ResolveUrl(base_url, attributes["URI"]);
       if (refused(map.url)) {
         return false;
@@ -319,7 +319,7 @@ bool ParseHlsPlaylist(const std::string& text,
         *error = "HLS playlist with too many segments";
         return false;
       }
-      HlsSegment segment;
+      MediaSegment segment;
       segment.url = ResolveUrl(base_url, line);
       if (refused(segment.url)) {
         return false;
@@ -342,7 +342,7 @@ bool ParseHlsPlaylist(const std::string& text,
         segment.offset = range_offset;
         if (segment.offset < 0) {
           // Right after the previous range of the same resource.
-          const HlsSegment* previous =
+          const MediaSegment* previous =
               playlist->segments.empty() ? nullptr : &playlist->segments.back();
           segment.offset =
               previous && previous->url == segment.url && previous->length >= 0

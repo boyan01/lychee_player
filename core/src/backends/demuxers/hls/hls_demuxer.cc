@@ -4,11 +4,13 @@
 
 #include <cstring>
 
+#include "backends/demuxers/hls/hls_playlist.h"
+
 namespace lychee {
 
 HlsDemuxer::HlsDemuxer() {
-  demuxer_.set_format_name("hls");
-  demuxer_.set_playlist_parser(ParseHlsPlaylist);
+  set_format_name("hls");
+  set_playlist_parser(ParseHlsPlaylist);
 }
 
 HlsDemuxer::~HlsDemuxer() = default;

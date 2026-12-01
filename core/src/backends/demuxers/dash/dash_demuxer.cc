@@ -20,8 +20,8 @@ constexpr int64_t kMaxIndexBytes = 1 << 20;
 }  // namespace
 
 DashDemuxer::DashDemuxer() {
-  demuxer_.set_format_name("dash");
-  demuxer_.set_playlist_source(
+  set_format_name("dash");
+  set_playlist_source(
       [this](const std::string& url, MediaPlaylist* playlist,
              std::string* error) { return Playlist(url, playlist, error); });
 }
@@ -53,10 +53,10 @@ bool DashDemuxer::Open(std::unique_ptr<DataSource> source,
   std::string text;
   std::string final_url;
   const bool loaded =
-      source ? demuxer_.ReadSource(std::move(source), url, kMaxManifestBytes,
-                                   "manifest", &text, &final_url, error)
-             : demuxer_.FetchBytes(url, -1, -1, kMaxManifestBytes, "manifest",
-                                   &text, &final_url, error);
+      source ? ReadSource(std::move(source), url, kMaxManifestBytes, "manifest",
+                          &text, &final_url, error)
+             : FetchBytes(url, -1, -1, kMaxManifestBytes, "manifest", &text,
+                          &final_url, error);
   if (!loaded) {
     return false;
   }
@@ -172,7 +172,7 @@ bool DashDemuxer::Open(std::unique_ptr<DataSource> source,
   LOGI("%zu adaptation sets, %zu variants, %zu renditions",
        manifest_.adaptation_sets.size(), master_.variants.size(),
        master_.renditions.size());
-  return demuxer_.Open(nullptr, url_, error);
+  return SegmentedDemuxer::Open(nullptr, url_, error);
 }
 
 bool DashDemuxer::Playlist(const std::string& url,
@@ -200,9 +200,8 @@ bool DashDemuxer::Playlist(const std::string& url,
       return false;
     }
     std::string data;
-    if (!demuxer_.FetchBytes(rep.base_url, segments.index_offset,
-                             segments.index_length, kMaxIndexBytes, "sidx",
-                             &data, nullptr, error)) {
+    if (!FetchBytes(rep.base_url, segments.index_offset, segments.index_length,
+                    kMaxIndexBytes, "sidx", &data, nullptr, error)) {
       return false;
     }
     if (!ParseSidx(reinterpret_cast<const uint8_t*>(data.data()), data.size(),

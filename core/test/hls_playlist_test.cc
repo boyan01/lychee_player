@@ -7,7 +7,7 @@
 
 namespace lychee {
 
-TEST(HlsPlaylist, ResolvesUrls) {
+TEST(MediaPlaylist, ResolvesUrls) {
   const std::string base = "http://a.example/b/c/index.m3u8?token=1";
   EXPECT_EQ(ResolveUrl(base, "seg0.ts"),
             std::string("http://a.example/b/c/seg0.ts"));
@@ -31,7 +31,7 @@ TEST(HlsPlaylist, ResolvesUrls) {
             std::string("file:///tmp/hls/s.ts"));
 }
 
-TEST(HlsPlaylist, ParsesMediaPlaylists) {
+TEST(MediaPlaylist, ParsesMediaPlaylists) {
   const std::string text =
       "\xEF\xBB\xBF#EXTM3U\r\n"
       "#EXT-X-VERSION:4\n"
@@ -57,7 +57,7 @@ TEST(HlsPlaylist, ParsesMediaPlaylists) {
       "k2\",IV=0X00112233445566778899AABBCCDDEEFF\n"
       "#EXTINF:2,\n"
       "frag.m4s\n";
-  HlsPlaylist playlist;
+  MediaPlaylist playlist;
   std::string error;
   EXPECT_TRUE(
       ParseHlsPlaylist(text, "http://h/p/list.m3u8", &playlist, &error));
@@ -65,7 +65,7 @@ TEST(HlsPlaylist, ParsesMediaPlaylists) {
   EXPECT_TRUE(!playlist.ended);
   EXPECT_EQ(playlist.target_duration, 6000000);
   EXPECT_EQ(playlist.segments.size(), 5u);
-  const HlsSegment& first = playlist.segments[0];
+  const MediaSegment& first = playlist.segments[0];
   EXPECT_EQ(first.url, std::string("http://h/p/media.ts"));
   EXPECT_EQ(first.duration, 5005000);
   EXPECT_EQ(first.sequence, 100);
@@ -77,31 +77,31 @@ TEST(HlsPlaylist, ParsesMediaPlaylists) {
   EXPECT_EQ(playlist.segments[1].length, 500);
   EXPECT_EQ(playlist.segments[1].duration, 4500000);
   EXPECT_EQ(playlist.segments[2].discontinuity, 8);
-  const HlsKey& key = playlist.segments[2].key;
-  EXPECT_TRUE(key.method == HlsKey::Method::kAes128);
+  const SegmentKey& key = playlist.segments[2].key;
+  EXPECT_TRUE(key.method == SegmentKey::Method::kAes128);
   EXPECT_EQ(key.url, std::string("http://h/p/key.bin"));
   EXPECT_TRUE(key.has_iv);
   EXPECT_EQ(key.iv[15], 1);
   EXPECT_EQ(key.iv[14], 0);
   EXPECT_EQ(playlist.segments[2].offset, -1);
   EXPECT_TRUE(!playlist.segments[2].initialization);
-  EXPECT_TRUE(playlist.segments[3].key.method == HlsKey::Method::kNone);
+  EXPECT_TRUE(playlist.segments[3].key.method == SegmentKey::Method::kNone);
   // The map takes the key before it, the segment the one after.
-  const HlsSegment& fragment = playlist.segments[4];
+  const MediaSegment& fragment = playlist.segments[4];
   EXPECT_TRUE(fragment.initialization);
   EXPECT_EQ(fragment.map.url, std::string("http://h/p/init.mp4"));
   EXPECT_EQ(fragment.map.offset, 16);
   EXPECT_EQ(fragment.map.length, 720);
-  EXPECT_TRUE(fragment.map.key.method == HlsKey::Method::kOther);
-  EXPECT_TRUE(fragment.key.method == HlsKey::Method::kAes128);
+  EXPECT_TRUE(fragment.map.key.method == SegmentKey::Method::kOther);
+  EXPECT_TRUE(fragment.key.method == SegmentKey::Method::kAes128);
   EXPECT_EQ(fragment.key.url, std::string("http://h/k2"));
   EXPECT_EQ(fragment.key.iv[0], 0x00);
   EXPECT_EQ(fragment.key.iv[1], 0x11);
   EXPECT_EQ(fragment.key.iv[15], 0xff);
   uint8_t iv[16];
-  HlsIv(fragment.key, 7, iv);
+  SegmentIv(fragment.key, 7, iv);
   EXPECT_EQ(iv[1], 0x11);
-  HlsIv(playlist.segments[3].key, 0x0102030405060708, iv);
+  SegmentIv(playlist.segments[3].key, 0x0102030405060708, iv);
   EXPECT_EQ(iv[7], 0);
   EXPECT_EQ(iv[8], 1);
   EXPECT_EQ(iv[15], 8);
@@ -122,7 +122,7 @@ TEST(HlsPlaylist, ParsesMediaPlaylists) {
   EXPECT_TRUE(!ParseHlsPlaylist("", "x", &playlist, &error));
 }
 
-TEST(HlsPlaylist, PicksVariants) {
+TEST(MediaPlaylist, PicksVariants) {
   const std::string text =
       "#EXTM3U\n"
       "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",URI=\"audio.m3u8\","
@@ -142,7 +142,7 @@ TEST(HlsPlaylist, PicksVariants) {
       "#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=3840x2160,CODECS=\"vp09."
       "00.50.08\"\n"
       "uhd.m3u8\n";
-  HlsPlaylist playlist;
+  MediaPlaylist playlist;
   std::string error;
   EXPECT_TRUE(
       ParseHlsPlaylist(text, "http://h/master.m3u8", &playlist, &error));
@@ -151,17 +151,17 @@ TEST(HlsPlaylist, PicksVariants) {
   EXPECT_EQ(playlist.variants[1].width, 1920);
   EXPECT_EQ(playlist.variants[1].height, 1080);
   EXPECT_EQ(playlist.variants[1].url, std::string("http://h/high/index.m3u8"));
-  EXPECT_EQ(PickHlsVariant(playlist.variants), 1);
+  EXPECT_EQ(PickSegmentedVariant(playlist.variants), 1);
   EXPECT_TRUE(playlist.variants[0].frame_rate == 29.97);
   EXPECT_TRUE(playlist.variants[1].frame_rate == 0);
   // Capped: the highest within the cap, else the lowest decodable.
-  EXPECT_EQ(PickHlsVariant(playlist.variants, 5000000), 1);
-  EXPECT_EQ(PickHlsVariant(playlist.variants, 4999999), 0);
-  EXPECT_EQ(PickHlsVariant(playlist.variants, 1000), 0);
+  EXPECT_EQ(PickSegmentedVariant(playlist.variants, 5000000), 1);
+  EXPECT_EQ(PickSegmentedVariant(playlist.variants, 4999999), 0);
+  EXPECT_EQ(PickSegmentedVariant(playlist.variants, 1000), 0);
   EXPECT_EQ(playlist.variants[1].audio, std::string("a"));
   EXPECT_TRUE(playlist.variants[0].audio.empty());
   EXPECT_EQ(playlist.renditions.size(), 3u);
-  EXPECT_TRUE(playlist.renditions[0].type == HlsRendition::Type::kAudio);
+  EXPECT_TRUE(playlist.renditions[0].type == MediaRendition::Type::kAudio);
   EXPECT_EQ(playlist.renditions[0].group, std::string("a"));
   EXPECT_EQ(playlist.renditions[0].url, std::string("http://h/audio.m3u8"));
   EXPECT_TRUE(!playlist.renditions[0].is_default);
@@ -174,31 +174,31 @@ TEST(HlsPlaylist, PicksVariants) {
   EXPECT_TRUE(playlist.renditions[1].url.empty());
   EXPECT_EQ(playlist.renditions[1].language, std::string("fr"));
   EXPECT_TRUE(playlist.renditions[1].is_default);
-  EXPECT_TRUE(HlsCodecsDecodable("avc1.64001e,mp4a.40.2"));
-  EXPECT_TRUE(!HlsCodecsDecodable("avc1.64001e,ec-3"));
+  EXPECT_TRUE(SegmentedCodecsDecodable("avc1.64001e,mp4a.40.2"));
+  EXPECT_TRUE(!SegmentedCodecsDecodable("avc1.64001e,ec-3"));
   // Without CODECS a variant is assumed playable; equal bandwidth goes
   // to the larger picture.
-  std::vector<HlsVariant> plain(2);
+  std::vector<MediaVariant> plain(2);
   plain[0].bandwidth = plain[1].bandwidth = 100;
   plain[0].width = 640;
   plain[0].height = 360;
   plain[1].width = 1280;
   plain[1].height = 720;
-  EXPECT_EQ(PickHlsVariant(plain), 1);
+  EXPECT_EQ(PickSegmentedVariant(plain), 1);
   plain[0].codecs = plain[1].codecs = "av01.0.08M.08";
-  EXPECT_EQ(PickHlsVariant(plain), -1);
+  EXPECT_EQ(PickSegmentedVariant(plain), -1);
 }
 
 // Test registration allocates before main, as the existing TESTs do.
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-TEST(HlsPlaylist, BoundsCopiesOfLongUrls) {
+TEST(MediaPlaylist, BoundsCopiesOfLongUrls) {
   // A key URI of 1 MB, which each of 200 short entries would copy.
   std::string text = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"" +
                      std::string(1 << 20, 'k') + "\"\n";
   for (int i = 0; i < 200; ++i) {
     text += "#EXTINF:1,\ns.ts\n";
   }
-  HlsPlaylist playlist;
+  MediaPlaylist playlist;
   std::string error;
   EXPECT_TRUE(!ParseHlsPlaylist(text, "http://h/list.m3u8", &playlist, &error));
   EXPECT_TRUE(error.find("too many bytes") != std::string::npos);
@@ -214,8 +214,8 @@ TEST(HlsPlaylist, BoundsCopiesOfLongUrls) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-TEST(HlsPlaylist, RefusesReferencesItMayNotOpen) {
-  HlsPlaylist playlist;
+TEST(MediaPlaylist, RefusesReferencesItMayNotOpen) {
+  MediaPlaylist playlist;
   std::string error;
   const std::string remote = "https://cdn.example/live/index.m3u8";
   for (const char* entry :
@@ -242,7 +242,7 @@ TEST(HlsPlaylist, RefusesReferencesItMayNotOpen) {
   EXPECT_EQ(playlist.segments.size(), 2u);
 }
 
-TEST(HlsPlaylist, Detects) {
+TEST(MediaPlaylist, Detects) {
   const char playlist[] = "#EXTM3U\n#EXT-X-VERSION:3\n";
   const char bom[] = "\xEF\xBB\xBF#EXTM3U\n";
   const char other[] = "#EXT-X-VERSION:3\n";
@@ -255,10 +255,10 @@ TEST(HlsPlaylist, Detects) {
 }
 
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-TEST(HlsPlaylist, ParsesWebVtt) {
+TEST(MediaPlaylist, ParsesWebVtt) {
   int64_t mpegts = -1;
   std::vector<WebVttCue> cues;
-  EXPECT_TRUE(ParseHlsWebVtt(
+  EXPECT_TRUE(ParseSegmentedWebVtt(
       "\xEF\xBB\xBFWEBVTT - a title\r\n"
       "X-TIMESTAMP-MAP=LOCAL:00:00:01.000,MPEGTS:8589934592\r\n"
       "\r\n"
@@ -276,11 +276,11 @@ TEST(HlsPlaylist, ParsesWebVtt) {
   EXPECT_TRUE(cues[0].text == "<b>Two</b>\nlines");
   EXPECT_EQ(cues[1].start, 61000000);
   EXPECT_TRUE(cues[1].text == "Short form");
-  EXPECT_TRUE(ParseHlsWebVtt("WEBVTT", &mpegts, &cues));
+  EXPECT_TRUE(ParseSegmentedWebVtt("WEBVTT", &mpegts, &cues));
   EXPECT_TRUE(cues.empty());
-  EXPECT_TRUE(!ParseHlsWebVtt("WEBVTTX\n", &mpegts, &cues));
-  EXPECT_TRUE(
-      !ParseHlsWebVtt("1\n00:00:01.000 --> 00:00:02.000\nx", &mpegts, &cues));
+  EXPECT_TRUE(!ParseSegmentedWebVtt("WEBVTTX\n", &mpegts, &cues));
+  EXPECT_TRUE(!ParseSegmentedWebVtt("1\n00:00:01.000 --> 00:00:02.000\nx",
+                                    &mpegts, &cues));
 }
 
 }  // namespace lychee
