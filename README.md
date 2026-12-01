@@ -80,11 +80,13 @@ dynamically for decoding and containers beyond the internal demuxers.
 
 - [Flutter plugin](flutter/README.md): install, platform setup, API.
 - [Native SDKs](docs/native-sdks.md): Swift, Android, Rust and the C ABI.
-- [Development](docs/development.md): building the core, the CLI and
-  native harnesses, and checking frames and audio.
+- [Development](docs/development.md): repository layout, building the core,
+  FFmpeg on Linux, and native artifacts.
+- [Testing](docs/testing.md): test layers, pixel and audio checks, CI scope,
+  and platform gotchas.
 - [Releasing](docs/releasing.md): the release workflow and Maven Central.
 - [Roadmap](docs/roadmap.md): what is unfinished and known defects.
-- [AGENTS.md](AGENTS.md): design rules and how changes are checked, for
+- [AGENTS.md](AGENTS.md): design rules and verification workflow for
   contributors and coding agents.
 
 ## License

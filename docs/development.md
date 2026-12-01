@@ -2,8 +2,9 @@
 
 How to build, run and check lychee_player from this repository. Using the
 packages is in the [README](../README.md), the Flutter plugin's
-[README](../flutter/README.md) and [native SDKs](native-sdks.md); what
-to check for a change is in [AGENTS.md](../AGENTS.md); releasing is in
+[README](../flutter/README.md) and [native SDKs](native-sdks.md); running tests
+and pixel/audio checks is in [testing.md](testing.md); verification scope and
+rules are in [AGENTS.md](../AGENTS.md); releasing is in
 [releasing.md](releasing.md).
 
 ## Layout
@@ -125,272 +126,29 @@ HTTP clients and adapts between compatible TS or fMP4 variants.
 ```sh
 cmake -S . -B build -G Ninja
 cmake --build build
+ctest --test-dir build --output-on-failure
 ./build/examples/cli/lychee_cli --seconds 5 path/to/video.mp4
 ```
 
-`lychee_cli` pulls frames at a simulated 60 Hz and reports state, position,
-dropped frames and clock drift. Options: `--seek SEC [--seek-after SEC]`,
-`--no-hw`, `--cpu` (CPU BGRA frames), `--rgba` (CPU RGBA frames),
-`--native` (the decoder's own `CVPixelBuffer`s, 10-bit for HDR),
-`--d3d11` (Windows: shared D3D11 textures, as the Flutter plugin takes them),
-`--d3d11-hdr` (Windows: PQ / BT.2020 R10G10B10A2 textures for HDR,
-BGRA for SDR and CPU fallback),
-`--refresh HZ`, `--vsync-jitter US`, `--volume 0..1` (muted by default),
-`--rate R [--rate-after SEC]`, `--loop`, `--open-after SEC URL` (reopen on
-the same player), `--select TYPE:INDEX[@SEC] [--select-after SEC]` (TYPE
-is `video`, `audio` or `subtitle`, INDEX a track index as the CLI lists
-them; -1 turns the type off; `@SEC` makes that one SEC seconds in instead
-of `--select-after`'s), `--variant INDEX@SEC` (HLS: pin a variant as
-the CLI lists them, -1 adapts again; repeatable), `--max-bitrate
-BPS[@SEC]` (cap automatic variant selection), `--seek-edge SEC` (live
-HLS: seek to the live edge), `--virtual-time` (play on a simulated clock, as fast
-as the media decodes, with audio to a null sink). `--live` pushes the
-file's packets into a live input when a sender would send them, with
-`--latency MS`, `--live-jitter MS`, `--live-stall SEC FOR`,
-`--live-flush SEC`, `--live-gap SEC FOR`, `--live-audio-gap SEC FOR` and
-`--live-audio-jump SEC` (audio timestamps 16 hours ahead from SEC on) to
-simulate the network and the sender.
-`--add-subtitle URL` (repeatable) adds a subtitle file right after the
-open, in the encoding `--subtitle-encoding NAME` names (default: guessed),
-selected once loaded unless `--subtitle-keep-selection` is given;
-`--subtitle-delay SEC` shows subtitles SEC later (negative: earlier).
-`--header 'NAME: VALUE'` (repeatable) adds an HTTP request header to every
-request of the media and of the added subtitle files.
-`--audio URL` (repeatable) plays a separate audio file with the media
-(`lychee_open_options.audio_urls`), also after `--switch-after`;
-`--next-audio URL` does so for `--next`'s.
-`--subtitle-ppm FILE` writes each subtitle with pictures (bitmap
-subtitles) onto a grey canvas of the video's size. `--verbose` logs at
-the debug level: state changes, and the playback stats every 5 s.
-`--frame-ppm SEC:FILE` (repeatable) writes the frame on screen SEC seconds
-into the run, upright, as a binary PPM (CPU frames as they are,
-`CVPixelBuffer`s through VideoToolbox to SDR BT.709, D3D11 textures through
-a staging copy) and prints `snapshot FILE pts=US size=WxH`.
-With `--d3d11-hdr`, the dump retains PQ samples normalized to bytes;
-it is a data check, not an SDR preview. The CLI also prints the texture
-format and the center pixel's raw 10-bit RGB values.
-`--thumbnail SEC:FILE` (repeatable) plays nothing and instead writes the
-thumbnail at each position (`lychee_thumbnailer`), fitted to
-`--thumbnail-size WxH`, the frame showing there with `--thumbnail-exact`,
-and prints a `snapshot` line for `tool/frame_check.py` with the picture
-as the video rectangle. `--thumbnail-cancel-after SEC` and
-`--thumbnail-destroy-after SEC` cancel or destroy the thumbnailer from
-another thread while a request runs.
+`lychee_cli` runs the pipeline without a window, reports state/position/drops,
+and serves as the automation harness (`./build/examples/cli/lychee_cli --help`
+for all flags: virtual-time simulation, live-input fault injection, frame PPM
+dumps, audio WAV dumps, and `lychee_thumbnailer` checks). See
+[testing.md](testing.md) for regression suites, sanitizers, fuzzing, pixel
+checks (`tool/frame_check.py`), and audio click checks (`tool/audio_check.py`).
 
+With GLFW installed (`brew install glfw` on macOS, `libglfw3-dev`/`libegl-dev`/
+`libgles-dev` on Linux, or CMake auto-fetching GLFW 3.5.1 on Windows unless
+`-DLYCHEE_FETCH_GLFW=OFF`), the build also produces `build/examples/glfw/lychee_glfw`,
+which renders through the real GPU/window compositor (Metal on macOS, D3D11 with
+multi-adapter tracking on Windows, OpenGL ES 3 / VAAPI dmabuf on Linux). On
+Linux, the GLFW and Flutter EGL shaders map PQ and HLG dmabufs to SDR BT.709
+using PQ-encoded IPT (203 nits SDR white, 1000-nit HLG reference), while the
+core keeps original P010 planes and color metadata for native HDR callers.
 
-With GLFW installed (`brew install glfw`) the build also produces
-`build/examples/glfw/lychee_glfw path/to/video.mp4`: a window that draws the
-frames with Metal. Space pauses, left/right seek 5 s, escape quits.
-`--seconds N` quits after N seconds and `--key SEC:NAME` (`space`, `left`,
-`right`, `escape`) presses a key at SEC seconds, for unattended runs; it
-then prints a summary (decoder, frames rendered and dropped, position).
-`--soak SEC URL` loops and, every SEC seconds, seeks twice to random
-positions and then switches to the other file. `MINUTES=10 tool/soak.sh
--- build/examples/glfw/lychee_glfw --soak 3 OTHER_FILE FILE` checks the
-harness's memory and thread counts while it does so.
-`--size WxH` sets the window's client size (in points on macOS, where the
-drawable is that times the display's scale), and `--snapshot SEC:FILE`
-(repeatable; after any `--key` due at the same time) reads back what the
-window drew once a frame is on screen and writes it as a binary PPM,
-printing `snapshot FILE pts=US size=WxH video=X,Y,W,H` (the rectangle the
-frame was fitted into). On
-Windows the same program (`main_win.cc`) draws with Direct3D 11 the frames
-the Flutter plugin takes: shared D3D11 textures on the adapter it draws
-with, CPU BGRA frames otherwise (`--cpu` forces them, `--no-hw` decodes in
-software); its summary also counts the frames of each kind and the
-device losses (it makes a new device after a GPU reset), and `--adapter
-SEC:N` moves it to the Nth DXGI adapter at SEC seconds, as a window moved
-to a display on another GPU. Without `--adapter` it draws on the adapter
-of the display the window is on, and follows the window to another one. CMake
-downloads GLFW 3.5.1 there (hash-pinned; `-DLYCHEE_FETCH_GLFW=OFF` skips the
-example). On Linux (`main_linux.cc`; needs `libglfw3-dev`, `libegl-dev` and
-`libgles-dev`) it draws with OpenGL ES 3 on EGL, as the Flutter plugin
-does: CPU RGBA frames uploaded into a texture, and VAAPI dmabufs imported
-as EGLImages and converted from YUV by a shader. There `--size WxH` sets
-the window's client size, and `--snapshot SEC:FILE` (repeatable) reads
-back what the window drew for the first frame at or after SEC seconds,
-writes it as a binary PPM (P6, top row first) and prints `snapshot FILE
-pts=US size=WxH video=X,Y,W,H` (the frame's pts on the file's timeline,
-and where the picture is in the PPM).
-
-The Linux GLFW and Flutter shaders use dmabuf color metadata to map PQ
-and HLG to SDR BT.709 using PQ-encoded IPT, the color model used by
-swscale. A small hue table locates BT.709's most saturated color, then
-colors outside that gamut converge towards it. SDR white is 203 nits; HLG
-uses a 1000-nit reference display. The core
-keeps the original P010 planes and color metadata for native HDR callers.
-
-`tool/regression.sh` generates a synthetic media set and runs the CLI over it
-(`TSAN=1` for a ThreadSanitizer build, `ASAN=1` for AddressSanitizer and
-UndefinedBehaviorSanitizer, `COVERAGE=1` for a line coverage report).
-`tool/format.sh` runs clang-format on the lines a branch changed. `tool/fuzz.sh` fuzzes the
-internal parsers (MP4, Matroska, MPEG-TS, HLS, DASH, subtitle files, PGS, MP3, FLAC, WAV, ADTS,
-Ogg, FLV, AVI and MPEG-PS) with libFuzzer under
-ASan and UBSan (`FUZZ_TARGET`, `FUZZ_SECONDS`, `JOBS`); on macOS it
-needs Homebrew's LLVM (`brew install llvm`, a development tool only),
-since Apple's clang has no libFuzzer runtime, and clang on Linux. Inputs
-they once crashed on live in `core/fuzz/regressions/TARGET`, which the
-unit tests replay. `tool/changes.sh` names the areas a branch touches, which
-decide the checks it needs and the CI jobs that run. Contributors and
-agents: see
-[AGENTS.md](../AGENTS.md) and [roadmap.md](roadmap.md).
-
-
-### Checking frames by pixels
-
-`tool/frame_check.py` (Python's standard library and the `ffmpeg` and
-`ffprobe` tools) checks a snapshot against the media: it decodes the frame
-at the snapshot's pts with FFmpeg, upright, scales it to the video
-rectangle, and compares. It prints PASS or FAIL with the numbers and on
-FAIL writes `FILE.diff.ppm` next to the snapshot (the difference, four
-times brighter).
-
-```sh
-lychee_cli --virtual-time --seconds 1.2 --frame-ppm 1:/tmp/f.ppm video.mp4 |
-  python3 -I tool/frame_check.py video.mp4 --log -
-lychee_glfw --seconds 2 --size 800x600 --snapshot 1.5:/tmp/w.ppm video.mp4 |
-  python3 -I tool/frame_check.py video.mp4 --log -
-python3 -I tool/frame_check.py video.mp4 /tmp/w.ppm --pts 1033333 \
-  --video 0,150,1600,900 --self-test
-```
-
-The Swift package's example takes the same `--seconds` and `--snapshot`
-(and on macOS `--size WxH` for the video view, in points). It snapshots
-what the window server composited: on macOS through ScreenCaptureKit,
-which needs the Screen Recording permission of the app that launches it
-(a terminal), and on iOS from the view hierarchy. Pausing for the
-capture keeps the frame on screen while it runs. In the iOS simulator
-pass the arguments to `simctl launch --console-pty`:
-
-```sh
-Example.app/Contents/MacOS/Example --seconds 3 --size 405x720 \
-  --snapshot 1.5:/tmp/s.ppm video.mp4 | python3 -I tool/frame_check.py video.mp4 --log -
-xcrun simctl launch --console-pty booted tech.soit.lychee.example --seconds 5 \
-  --snapshot 3:/tmp/s.ppm video.mp4 | python3 -I tool/frame_check.py video.mp4 --log -
-```
-
-The Android SDK's example takes snapshots with its `snapshot` intent
-extra (`SEC:NAME,...`, seconds after the first displayed frame): it pauses,
-copies the `SurfaceView` with
-`PixelCopy` (`LycheePlayerView.snapshot`), writes the PPM into its
-external files directory and logs the line, then plays on.
-An absolute `NAME` writes to that path instead. This permits app-private
-files, readable with `adb exec-out run-as PACKAGE cat PATH`, when scoped
-storage blocks adb from its external files.
-
-```sh
-adb shell am start -n tech.soit.lychee.example/.MainActivity \
-  --es url http://127.0.0.1:8765/rotated.mp4 --ez hw false \
-  --es snapshot 2:a.ppm,3.5:b.ppm
-adb pull /sdcard/Android/data/tech.soit.lychee.example/files/. /tmp/snaps
-adb logcat -d -s lychee-example:I | grep -o 'snapshot .*' |
-  sed 's|/[^ ]*/files/|/tmp/snaps/|' |
-  python3 -I tool/frame_check.py rotated.mp4 --log - --bilinear --matrix bt601
-```
-
-The API 34 phone emulator used for these checks converts YUV with BT.601
-whatever their dataspace, for both hardware and system software decoding.
-HD fails there by its matrix alone; `--matrix bt601` checks the rest
-(frame, pts, rotation, scale). Omit it on a phone, which shows whether
-that path keeps BT.709.
-`--bilinear` converts to RGB at native size, then samples the four source
-pixels around each destination pixel center, as `PixelCopy` does when
-resizing the surface into the bitmap. Without it, the reference keeps
-swscale's downscaling low-pass filter. These differ on fine patterns at
-large reductions: the API 34 emulator's 320x180 H.264 snapshots give
-27.2-27.5 dB against the low-pass reference and over 35 dB against the
-texture sampler (2026-10-29). Both modes keep the same thresholds and
-reject the wrong PTS, matrix, rotation and scale.
-
-For padded YUV buffers on Android TV, `PixelCopy` of the producer Surface
-has a separate crop/readback behavior and is not a reliable measurement of
-what the screen drew. Use the real compositor capture for SDR video:
-
-```sh
-# Build/install the native example first; serve the same generated media.
-python3 -I tool/android_compositor_check.py --device emulator-5556 \
-  --url http://127.0.0.1:8765/mpeg2_mp3.mpg \
-  --media /tmp/lychee-media/mpeg2_mp3.mpg --seek 4.4,5.48 \
-  --out /tmp/lychee-compositor
-```
-
-The example's optional `snapshot_pause` intent holds each frame and logs
-its PTS and screen bounds. The script reads the same SurfaceFlinger layer's
-allocated buffer, source crop and dataspace, verifies sRGB in the screenshot
-PNG, and saves the original capture and metadata. The checker's explicit
-`--android-compositor METADATA.json` mode follows Android's defined YUV crop
-and BT.709/SMPTE 170M-to-sRGB transfer. It accepts unrotated SDR YUV420 only;
-ambiguous layers and unsupported metadata fail rather than trying alternate
-references. The default checker and all pixel thresholds are unchanged.
-`LycheePlayerView.snapshot()` still uses PixelCopy; this compositor harness
-does not change or repair Android's Surface readback implementation.
-
-The reference follows the library's conventions: a stream without a color
-matrix is BT.709 above 576 lines and BT.601 below, and HDR is tone-mapped
-to SDR BT.709 by swscale. HDR conversion stays at 16 bits until its final
-SDR result is quantized: the core uses planar GBR(A), retaining alpha, and
-the pixel reference converts at native size to RGB48 without
-`full_chroma_int`, then resizes the SDR RGB. Direct RGB8
-output and that flag can change flat HDR colors in FFmpeg 9.0.2. The
-reference's SDR flags and all pixel thresholds stay the same.
-`python3 -I tool/frame_check_test.py` checks the HDR reference against
-independently generated in-gamut light. Unspecified source primaries and transfer use
-BT.709 too. The Apple VideoToolbox H.264/HEVC decoder gives container tags
-priority over the parameter-set format's source tags; absent fields use those
-defaults, rather than VideoToolbox's guessed SD profile.
-A snapshot passes with PSNR at least 28 dB, a
-mean absolute error at most 4 (of 255), the worst 32x32 tile's at most 40,
-and, in a window, black outside the video rectangle. On the regression
-media (2026-10-26) the right frame gives 30.4 dB or more, an error of 0.6
-to 1.8 and a worst tile of 5 to 15, through every frame path on macOS
-and Windows, at 1:1 and fitted into windows down to a quarter of its
-size; the 640x360 rendition through swscale gives 29.8 dB (2026-10-27).
-`--self-test` makes wrong frames from the snapshot and checks that each
-fails; there they gave:
-
-| wrong frame | PSNR | error | worst tile |
-| --- | --- | --- | --- |
-| the frame before or after | 19-21 dB | 3.4-12.3 | 68-217 |
-| turned 180 degrees | 0.5-0.8 dB | 228-238 | 245-250 |
-| turned 90 degrees, or a window rectangle of another shape | size or aspect differs | | |
-| 2% too large | 17-18 dB | 6.7-15.3 | 54-214 |
-| 4 pixels to the left (window) | 17.6-20.2 dB | 4.5-7.8 | 47-92 |
-| black | 3.4 dB | 127 | 183 |
-| BT.601 read as BT.709 | 23.4-23.9 dB | 9.2-9.8 | 16-20 |
-
-The frame before or after differs only where the test pattern moves, which
-the worst tile catches. Not covered: VideoToolbox maps bright HDR colors
-differently from swscale (`hdr_pq_bars.mp4` gives 27.9 dB), and fitting a
-frame into a window far smaller than it costs PSNR unless `--bilinear`
-matches its texture sampling without mipmaps. The reference is decoded
-from the start of the file, so late snapshots of long files take longer.
-
-
-### Checking audio for clicks
-
-`lychee_cli --audio-dump FILE` (with `--virtual-time` or `--null-audio`,
-and `--volume 1`) records what the silent audio device output, mixed on
-the clock's timeline with silence where it played nothing, as a 48 kHz
-float WAV, until after the player is destroyed (a stop fades out too).
-`tool/audio_check.py` finds clicks in it: steps in the
-waveform, which a sine (the test media's audio) never has. A seek, a
-pause (`--pause SEC FOR`) and a rate change fade the audio out and in
-over 10 ms, so they make none; `--max-gap MS` also fails on silence
-inside the recording, for a loop, whose passes must join without a gap.
-
-```sh
-lychee_cli --virtual-time --volume 1 --seconds 4 --seek 5.2 --seek-after 1 \
-  --audio-dump /tmp/a.wav video.mp4
-python3 -I tool/audio_check.py /tmp/a.wav
-```
-
-Volume and gain: `--gain DB[:PEAK]` sets a gain before the open,
-`--fade SEC:VOLUME:MS` fades at SEC seconds of playback, and
-`--expect-gap MS`, `--min-peak X` and `--max-peak X` check that a fade
-reached silence and a boost stayed within full scale (scale
-`--threshold` with the gain). `--audio-samples SEC:FRAMES` prints what
-`lychee_player_get_audio_samples()` returned at SEC (the first call only
-starts recording); `--samples LOG` compares those lines with the WAV.
+`tool/changes.sh` maps touched files to check areas; see
+[testing.md](testing.md) for verification commands and [roadmap.md](roadmap.md)
+for open work.
 
 ## Apple frameworks
 
