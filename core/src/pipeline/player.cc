@@ -150,7 +150,12 @@ thread_local const Player* t_control_thread_player = nullptr;
 }  // namespace
 
 Player::Player(const PlayerConfig& config)
-    : config_(config), video_device_(config.video_device) {
+    : config_(config), video_device_(config.video_device), next_items_([this] {
+        {
+          std::lock_guard<std::mutex> lock(mutex_);
+        }
+        condition_.notify_all();
+      }) {
   if (config_.video_frame_types &
       static_cast<uint32_t>(VideoFrameStorage::kAndroidSurface)) {
     video_queue_.SetReplayLimits(kMaxQueuedBytes, kMaxSurfaceReplayPackets);
@@ -231,7 +236,7 @@ void Player::StopPipeline() {
   std::unique_ptr<Demuxer> demuxer;
   // A joined item is dropped, even by SwitchSource(): its demuxer was
   // aborted with the read.
-  std::unique_ptr<Join> join;
+  std::unique_ptr<JoinedItem> join;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     video = std::move(video_renderer_);
@@ -437,38 +442,16 @@ bool Player::SetNext(const std::string& url,
   if (url.empty()) {
     return true;
   }
-  auto item = std::make_unique<NextItem>();
-  item->url = url;
-  item->demuxer = CreateDemuxer(headers, audio);
-  if (!item->demuxer) {
+  std::unique_ptr<Demuxer> demuxer = CreateDemuxer(headers, audio);
+  if (!demuxer) {
     return false;
   }
-  std::unique_ptr<NextItem> replaced;
+  int64_t max_bitrate = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    // Another SetNext() since the ClearNext() above.
-    replaced = std::move(next_);
-    // An HLS master playlist starts within the cap, as at an open.
-    item->demuxer->SetVariantPolicy(-1, max_bitrate_);
-    item->serial = ++next_serial_;
-    NextItem* next = item.get();
-    // Started under the lock, so that whoever takes |next_| joins it.
-    next->thread = std::thread([this, next] {
-      SetCurrentThreadName("lychee-next");
-      std::string error;
-      const bool ok = next->demuxer->Open(next->url, &error);
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        next->done = true;
-        next->ok = ok;
-        next->error = error;
-      }
-      condition_.notify_all();
-    });
-    next_ = std::move(item);
-    LOGI("opening the next item %s", url.c_str());
+    max_bitrate = max_bitrate_;
   }
-  DropNext(std::move(replaced));
+  next_items_.Set(url, std::move(demuxer), max_bitrate);
   return true;
 }
 
@@ -476,8 +459,7 @@ void Player::ClearNext() {
   std::unique_ptr<NextItem> item;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    ++next_serial_;
-    item = std::move(next_);
+    item = next_items_.TakeAndInvalidate();
     // One the read thread joined, but not yet playing, goes too: a resync
     // flushes what was read of it and reads this item's end again.
     if (join_ && clock_.Now() < join_->at) {
@@ -486,63 +468,7 @@ void Player::ClearNext() {
     }
   }
   condition_.notify_all();
-  DropNext(std::move(item));
-}
-
-void Player::DropNext(std::unique_ptr<NextItem> item) {
-  if (!item) {
-    return;
-  }
-  // Ends an open in progress.
-  item->demuxer->Abort();
-  if (item->thread.joinable()) {
-    item->thread.join();
-  }
-}
-
-bool Player::ContinuesLocked(const MediaInfo& next,
-                             int next_video,
-                             std::string* why) const {
-  // Seeks before it starts take it back, to read it from its start again.
-  if (!next.seekable) {
-    *why = "it cannot seek";
-    return false;
-  }
-  const bool video = video_stream_ >= 0;
-  const bool audio = audio_stream_ >= 0;
-  const bool next_audio = next.default_audio_stream >= 0;
-  if (video != (next_video >= 0) || audio != next_audio) {
-    *why = "other kinds of tracks";
-    return false;
-  }
-  // The decoders go on after a drain and a flush, as at a loop's boundary,
-  // so the next item must need no other configuration.
-  if (video) {
-    const VideoConfig& a = media_info_.streams[video_stream_].video;
-    const VideoConfig& b = next.streams[next_video].video;
-    if (a.codec == VideoCodec::kUnknown || a.codec != b.codec ||
-        a.codec_name != b.codec_name || a.width != b.width ||
-        a.height != b.height || a.rotation != b.rotation ||
-        a.sar_num != b.sar_num || a.sar_den != b.sar_den ||
-        a.color != b.color || a.frame_rate != b.frame_rate ||
-        a.low_delay != b.low_delay || a.extradata != b.extradata ||
-        !CodecPrivateMatches(a.codec_private, b.codec_private)) {
-      *why = "another video format";
-      return false;
-    }
-  }
-  if (audio) {
-    const AudioConfig& a = media_info_.streams[audio_stream_].audio;
-    const AudioConfig& b = next.streams[next.default_audio_stream].audio;
-    if (a.codec == AudioCodec::kUnknown || a.codec != b.codec ||
-        a.codec_name != b.codec_name || a.sample_rate != b.sample_rate ||
-        a.channels != b.channels || a.extradata != b.extradata ||
-        !CodecPrivateMatches(a.codec_private, b.codec_private)) {
-      *why = "another audio format";
-      return false;
-    }
-  }
-  return true;
+  NextItemLoader::Drop(std::move(item));
 }
 
 bool Player::JoinNext() {
@@ -554,28 +480,29 @@ bool Player::JoinNext() {
     // Looping plays this item again instead; one looped already has its
     // renderers set to end with its pass (ApplyLoopEndLocked()). This item
     // must seek for a seek before the next one starts to take it back.
-    const bool may_join = next_ && !join_ && !looping_ && !live_ &&
+    const bool may_join = !join_ && !looping_ && !live_ &&
                           timeline_.IsFirstPass() && media_info_.seekable &&
                           media_info_.duration != kNoTimestamp &&
                           media_info_.duration > 0 && !seek_pending_ &&
                           !track_request_.pending() && !quit_;
-    if (!may_join || !next_->done || !next_->ok) {
+    if (!may_join) {
+      read_awaits_next_ = false;
+      return false;
+    }
+    const NextItemLoader::JoinCheck check = next_items_.TryTakeForJoin(
+        media_info_, video_stream_, audio_stream_,
+        [this](const MediaInfo& info,
+               const std::vector<VariantInfo>& variants) {
+          return InitialVideoStreamLocked(info, variants);
+        },
+        &item, &video_stream, &audio_stream);
+    if (check != NextItemLoader::JoinCheck::kReady) {
       // Opening a moment longer than the read took to reach the end (a
       // short file) does not lose the join: the read waits for it.
-      read_awaits_next_ = may_join && !next_->done;
+      read_awaits_next_ = check == NextItemLoader::JoinCheck::kOpening;
       return false;
     }
     read_awaits_next_ = false;
-    std::string why;
-    const MediaInfo& info = next_->demuxer->media_info();
-    video_stream = InitialVideoStreamLocked(info, next_->demuxer->variants());
-    audio_stream = info.default_audio_stream;
-    if (!ContinuesLocked(info, video_stream, &why)) {
-      LOGI("the next item %s switches at the end: %s", next_->url.c_str(),
-           why.c_str());
-      return false;
-    }
-    item = std::move(next_);
   }
   // It has opened (or came back from a join, its thread joined).
   if (item->thread.joinable()) {
@@ -583,7 +510,7 @@ bool Player::JoinNext() {
   }
   // This item ends where its tracks do, as a loop's pass would.
   SetLoopSpan();
-  auto join = std::make_unique<Join>();
+  auto join = std::make_unique<JoinedItem>();
   join->info = item->demuxer->media_info();
   join->video_stream = video_stream;
   join->audio_stream = audio_stream;
@@ -632,7 +559,7 @@ bool Player::JoinNext() {
 }
 
 std::unique_ptr<Demuxer> Player::CrossLocked() {
-  std::unique_ptr<Join> join = std::move(join_);
+  std::unique_ptr<JoinedItem> join = std::move(join_);
   LOGI("the next item %s plays", join->item->url.c_str());
   media_info_ = std::move(join->info);
   video_stream_ = join->video_stream;
@@ -669,8 +596,8 @@ std::unique_ptr<Demuxer> Player::CrossLocked() {
   return std::move(join->previous);
 }
 
-std::unique_ptr<Player::NextItem> Player::UnjoinLocked() {
-  std::unique_ptr<Join> join = std::move(join_);
+std::unique_ptr<NextItem> Player::UnjoinLocked() {
+  std::unique_ptr<JoinedItem> join = std::move(join_);
   std::unique_ptr<NextItem> item = std::move(join->item);
   LOGI("taking back the next item %s", item->url.c_str());
   item->demuxer = std::move(demuxer_);
@@ -679,30 +606,10 @@ std::unique_ptr<Player::NextItem> Player::UnjoinLocked() {
   return item;
 }
 
-void Player::RestoreNext(std::unique_ptr<NextItem> item) {
-  // Read from its start again, and out of a Seek()'s interrupt.
-  if (!item->demuxer->Seek(item->demuxer->media_info().start_time)) {
-    LOGW("the next item %s cannot go back to its start: dropped",
-         item->url.c_str());
-    return;
-  }
-  std::lock_guard<std::mutex> lock(mutex_);
-  // Unless SetNext() or ClearNext() came since.
-  if (!next_ && item->serial == next_serial_) {
-    LOGI("the next item %s joins at the end again", item->url.c_str());
-    next_ = std::move(item);
-  }
-}
-
 void Player::AdvanceToNext() {
-  std::unique_ptr<NextItem> item;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    // Replaced or cleared since the end: the state machine sees to it.
-    if (!next_ || !next_->done) {
-      return;
-    }
-    item = std::move(next_);
+  std::unique_ptr<NextItem> item = next_items_.TakeIfDone();
+  if (!item) {
+    return;
   }
   if (item->thread.joinable()) {
     item->thread.join();
@@ -1228,9 +1135,7 @@ void Player::SetMaxBitrate(int64_t bitrate) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     max_bitrate_ = std::max<int64_t>(bitrate, 0);
-    if (next_) {
-      next_->demuxer->SetVariantPolicy(-1, max_bitrate_);
-    }
+    next_items_.SetMaxBitrate(max_bitrate_);
     if (join_) {
       demuxer_->SetVariantPolicy(-1, max_bitrate_);
     }
@@ -1927,7 +1832,7 @@ void Player::Run(const std::string& url) {
     }
     crossed.reset();
     if (unjoined) {
-      RestoreNext(std::move(unjoined));
+      next_items_.RewindAndRestore(std::move(unjoined));
     }
     if (advance) {
       AdvanceToNext();
@@ -2026,7 +1931,9 @@ bool Player::ShouldReadLocked() const {
 }
 
 bool Player::ReadAwaitsNextLocked() const {
-  if (!read_awaits_next_ || !next_ || next_->done || seek_pending_ || quit_) {
+  if (!read_awaits_next_ ||
+      next_items_.status() != NextItemLoader::Status::kOpening ||
+      seek_pending_ || quit_) {
     return false;
   }
   const int64_t end = std::max(video_last_pts_, audio_last_pts_);
@@ -2532,7 +2439,7 @@ void Player::ReadPacket() {
   // The read thread is the only writer of these while it runs. A joined
   // item has stream ids, subtitles and a timeline of its own until it
   // plays.
-  Join* join = join_.get();
+  JoinedItem* join = join_.get();
   const int video_stream = join ? join->video_stream : video_stream_;
   const int audio_stream = join ? join->audio_stream : audio_stream_;
   const std::map<int, std::unique_ptr<SubtitleRenderer>>& subtitles =
@@ -2921,10 +2828,11 @@ void Player::UpdateStateLocked() {
     case PlayerState::kLoading:
     case PlayerState::kBuffering:
       if (waiting_for_next_) {
-        if (!next_) {
+        const NextItemLoader::Status next_status = next_items_.status();
+        if (next_status == NextItemLoader::Status::kNone) {
           waiting_for_next_ = false;
           SetStateLocked(PlayerState::kEnded);
-        } else if (next_->done) {
+        } else if (next_status == NextItemLoader::Status::kDone) {
           waiting_for_next_ = false;
           advance_pending_ = true;
         }
@@ -2954,10 +2862,11 @@ void Player::UpdateStateLocked() {
           seek_target_ = 0;
           loop_seek_pending_ = true;
           report_seek_ = false;
-        } else if (next_ && next_->done) {
+        } else if (const auto next_status = next_items_.status();
+                   next_status == NextItemLoader::Status::kDone) {
           // The next item did not join: switch to it now.
           advance_pending_ = true;
-        } else if (next_) {
+        } else if (next_status == NextItemLoader::Status::kOpening) {
           LOGI("waiting for the next item to open");
           waiting_for_next_ = true;
           SetStateLocked(PlayerState::kBuffering);

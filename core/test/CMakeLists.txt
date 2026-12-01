@@ -20,6 +20,7 @@ add_executable(lychee_unittests
   live_timeline_test.cc
   loop_timeline_test.cc
   media_clock_test.cc
+  next_item_test.cc
   packet_history_test.cc
   packet_queue_test.cc
   pgs_subtitle_decoder_test.cc

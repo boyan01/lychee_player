@@ -21,6 +21,7 @@
 #include "pipeline/live_demuxer.h"
 #include "pipeline/loop_timeline.h"
 #include "pipeline/media_clock.h"
+#include "pipeline/next_item.h"
 #include "pipeline/packet_history.h"
 #include "pipeline/packet_queue.h"
 #include "pipeline/player_stats.h"
@@ -367,10 +368,6 @@ class Player {
   // opening: it reads the end again once that has opened, unless what it
   // read has less than kNextJoinWait left to play.
   bool ReadAwaitsNextLocked() const;
-  // Whether the next item's initial tracks can reuse the current decoders.
-  bool ContinuesLocked(const MediaInfo& next,
-                       int next_video,
-                       std::string* why) const;
   // Control thread, with the read thread out of ReadPacket(): the joined
   // item becomes the one playing, once the clock has reached it. Returns
   // the previous item's demuxer, to delete without the lock.
@@ -378,15 +375,12 @@ class Player {
   // Control thread, with the read thread parked: a seek or track change
   // before the joined item started takes it back, to join again at the
   // end. Returns it, to rewind without the lock and put back.
-  struct NextItem;
   std::unique_ptr<NextItem> UnjoinLocked();
-  void RestoreNext(std::unique_ptr<NextItem> item);
   // Control thread, with the read thread parked: replaces the renderers
   // with the next item's, at its start.
   void AdvanceToNext();
   // Stops opening the next item and drops it.
   void ClearNext();
-  static void DropNext(std::unique_ptr<NextItem> item);
   // Replays a paused Surface frame, or queues the seek fallback.
   void RestoreSurfaceFrameLocked();
   // Looping off after the read thread wrapped past the pass playing: the
@@ -567,42 +561,8 @@ class Player {
   // media, kNoTimestamp if unknown), instead of showing frames again.
   bool switch_seek_ = false;
   int64_t continue_shown_ = kNoTimestamp;
-  // SetNext()'s item, opening on its own thread.
-  struct NextItem {
-    std::string url;
-    std::unique_ptr<Demuxer> demuxer;
-    std::thread thread;
-    // Under |mutex_|: the open returned, and how.
-    bool done = false;
-    bool ok = false;
-    std::string error;
-    // |next_serial_| when it was set.
-    uint64_t serial = 0;
-  };
-  // Under |mutex_|. Taken by JoinNext() or AdvanceToNext().
-  std::unique_ptr<NextItem> next_;
-  // Counts SetNext() and ClearNext() calls, under |mutex_|.
-  uint64_t next_serial_ = 0;
-  // The next item joined at the end of the input (JoinNext()), until the
-  // clock reaches it (CrossLocked()) or a seek takes it back. Set by the
-  // read thread under |mutex_|; the read thread reads it without the
-  // lock, and the control thread changes it only under the lock while the
-  // read thread is out of ReadPacket().
-  struct Join {
-    std::unique_ptr<NextItem> item;
-    // The item playing until |at|, whose demuxer |demuxer_| replaced.
-    std::unique_ptr<Demuxer> previous;
-    MediaInfo info;
-    // Read ahead on this item's timeline, published when the clock crosses.
-    std::deque<std::pair<int64_t, int>> variant_switches;
-    int video_stream = -1;
-    int audio_stream = -1;
-    std::map<int, std::unique_ptr<SubtitleRenderer>> subtitles;
-    // Media time it starts at, and its |item_base_|.
-    int64_t at = kNoTimestamp;
-    int64_t base = 0;
-  };
-  std::unique_ptr<Join> join_;
+  NextItemLoader next_items_;
+  std::unique_ptr<JoinedItem> join_;
   // The input ended with the next item still opening: buffering until it
   // has (or until it is cleared).
   bool waiting_for_next_ = false;

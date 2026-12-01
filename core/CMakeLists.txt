@@ -71,6 +71,7 @@ set(LYCHEE_SOURCES
   src/pipeline/live_timeline.cc
   src/pipeline/loop_timeline.cc
   src/pipeline/media_clock.cc
+  src/pipeline/next_item.cc
   src/pipeline/packet_history.cc
   src/pipeline/packet_queue.cc
   src/pipeline/player.cc
