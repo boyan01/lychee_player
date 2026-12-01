@@ -345,8 +345,11 @@ class Player {
   VideoRenderer::Ptr CreateVideoRenderer(const StreamInfo& info,
                                          std::string* error = nullptr);
   std::unique_ptr<AudioRenderer> CreateAudioRenderer(const StreamInfo& info);
-  // The renderer of |subtitle_stream_|, or null.
-  SubtitleRenderer* SelectedSubtitleLocked() const;
+  // Container renderer of |subtitle_stream_|, or null for none or external.
+  SubtitleRenderer* ContainerSubtitleLocked() const;
+  bool HasSelectedSubtitleLocked() const;
+  std::string SubtitleTextAtLocked(int64_t media_time) const;
+  uint64_t SubtitleImagesKeyAtLocked(int64_t media_time) const;
   // The time on the selected subtitle's timeline at |media_time|: the
   // file's (the first pass's, while looping), and for an added subtitle
   // file the position, so that its zero is where the media starts; less

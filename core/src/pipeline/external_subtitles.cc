@@ -144,12 +144,6 @@ bool ExternalSubtitleManager::GetTrackInfo(int stream_id,
   return true;
 }
 
-SubtitleRenderer* ExternalSubtitleManager::FindRenderer(int stream_id) const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  auto it = tracks_.find(stream_id);
-  return it == tracks_.end() ? nullptr : it->second.renderer.get();
-}
-
 std::string ExternalSubtitleManager::TextAt(int stream_id, int64_t time) const {
   std::lock_guard<std::mutex> lock(mutex_);
   auto it = tracks_.find(stream_id);
@@ -157,6 +151,32 @@ std::string ExternalSubtitleManager::TextAt(int stream_id, int64_t time) const {
     return std::string();
   }
   return it->second.renderer->TextAt(time);
+}
+
+std::shared_ptr<const SubtitleImages> ExternalSubtitleManager::ImagesAt(
+    int stream_id,
+    int64_t time,
+    int width,
+    int height,
+    int video_width,
+    int video_height) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = tracks_.find(stream_id);
+  if (it == tracks_.end() || !it->second.renderer) {
+    return nullptr;
+  }
+  return it->second.renderer->ImagesAt(time, width, height, video_width,
+                                       video_height);
+}
+
+uint64_t ExternalSubtitleManager::ImagesKeyAt(int stream_id,
+                                              int64_t time) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto it = tracks_.find(stream_id);
+  if (it == tracks_.end() || !it->second.renderer) {
+    return 0;
+  }
+  return it->second.renderer->ImagesKeyAt(time);
 }
 
 void ExternalSubtitleManager::LoadWorker(

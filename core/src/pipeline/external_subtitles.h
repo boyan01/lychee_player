@@ -179,12 +179,21 @@ class ExternalSubtitleManager {
   // Fills |info| for |stream_id| if present.
   bool GetTrackInfo(int stream_id, ExternalSubtitleInfo* info) const;
 
-  // Returns the renderer for |stream_id|, or nullptr. Callers relying on the
-  // returned pointer must serialize track removals (e.g. under Player::mutex_).
-  SubtitleRenderer* FindRenderer(int stream_id) const;
-
   // Returns the cue text showing for |stream_id| at |time|, or empty if none.
   std::string TextAt(int stream_id, int64_t time) const;
+
+  // Returns the subtitle pictures showing for |stream_id| at |time| on a
+  // |width| x |height| canvas (0 for |video_width| x |video_height|), or null.
+  std::shared_ptr<const SubtitleImages> ImagesAt(int stream_id,
+                                                 int64_t time,
+                                                 int width,
+                                                 int height,
+                                                 int video_width,
+                                                 int video_height) const;
+
+  // Returns the key identifying the subtitle pictures showing for |stream_id|
+  // at |time|, or 0 if none.
+  uint64_t ImagesKeyAt(int stream_id, int64_t time) const;
 
  private:
   void LoadWorker(int stream_id,

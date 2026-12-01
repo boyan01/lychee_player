@@ -204,15 +204,19 @@ TEST(ExternalSubtitleManager, LoadsParsesAndQueriesCuesByTime) {
 
   EXPECT_TRUE(!manager.GetTrackInfo(999, &info));
 
-  // Query cues by timestamp via TextAt() and FindRenderer().
+  // Query cues by timestamp via TextAt(), ImagesAt(), and ImagesKeyAt().
   EXPECT_EQ(manager.TextAt(srt_stream, 500 * kMicrosPerMilli), "");
   EXPECT_EQ(manager.TextAt(srt_stream, 1500 * kMicrosPerMilli), "Hello world");
   EXPECT_EQ(manager.TextAt(srt_stream, 2700 * kMicrosPerMilli), "");
   EXPECT_EQ(manager.TextAt(srt_stream, 3500 * kMicrosPerMilli), "Second line");
   EXPECT_EQ(manager.TextAt(vtt_stream, 1 * kSecond), "Hello vtt");
   EXPECT_EQ(manager.TextAt(999, 1 * kSecond), "");
-  EXPECT_TRUE(manager.FindRenderer(srt_stream) != nullptr);
-  EXPECT_TRUE(manager.FindRenderer(999) == nullptr);
+  EXPECT_TRUE(manager.ImagesAt(srt_stream, 1500 * kMicrosPerMilli, 1280, 720,
+                               1280, 720) == nullptr);
+  EXPECT_EQ(manager.ImagesKeyAt(srt_stream, 1500 * kMicrosPerMilli), 0u);
+  EXPECT_TRUE(manager.ImagesAt(999, 1 * kSecond, 1280, 720, 1280, 720) ==
+              nullptr);
+  EXPECT_EQ(manager.ImagesKeyAt(999, 1 * kSecond), 0u);
 
   manager.CancelAndJoin();
 }

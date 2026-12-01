@@ -1685,13 +1685,34 @@ std::shared_ptr<const std::vector<uint8_t>> Player::artwork() const {
   return media_info_.artwork;
 }
 
-SubtitleRenderer* Player::SelectedSubtitleLocked() const {
-  if (SubtitleRenderer* renderer =
-          external_subtitles_.FindRenderer(subtitle_stream_)) {
-    return renderer;
-  }
+SubtitleRenderer* Player::ContainerSubtitleLocked() const {
   auto it = subtitle_renderers_.find(subtitle_stream_);
   return it == subtitle_renderers_.end() ? nullptr : it->second.get();
+}
+
+bool Player::HasSelectedSubtitleLocked() const {
+  if (ExternalSubtitleManager::IsExternalStream(subtitle_stream_)) {
+    return external_subtitles_.Contains(subtitle_stream_);
+  }
+  return subtitle_renderers_.count(subtitle_stream_) != 0;
+}
+
+std::string Player::SubtitleTextAtLocked(int64_t media_time) const {
+  const int64_t time = SubtitleTimeLocked(media_time);
+  if (ExternalSubtitleManager::IsExternalStream(subtitle_stream_)) {
+    return external_subtitles_.TextAt(subtitle_stream_, time);
+  }
+  SubtitleRenderer* renderer = ContainerSubtitleLocked();
+  return renderer ? renderer->TextAt(time) : std::string();
+}
+
+uint64_t Player::SubtitleImagesKeyAtLocked(int64_t media_time) const {
+  const int64_t time = SubtitleTimeLocked(media_time);
+  if (ExternalSubtitleManager::IsExternalStream(subtitle_stream_)) {
+    return external_subtitles_.ImagesKeyAt(subtitle_stream_, time);
+  }
+  SubtitleRenderer* renderer = ContainerSubtitleLocked();
+  return renderer ? renderer->ImagesKeyAt(time) : 0;
 }
 
 int64_t Player::SubtitleTimeLocked(int64_t media_time) const {
@@ -1710,25 +1731,28 @@ std::shared_ptr<const SubtitleImages> Player::subtitle_images(
     int width,
     int height) {
   std::lock_guard<std::mutex> lock(mutex_);
-  SubtitleRenderer* renderer = SelectedSubtitleLocked();
-  if (!renderer) {
+  if (!HasSelectedSubtitleLocked()) {
     return nullptr;
   }
   const int64_t media_time =
       display_time ? clock_.MediaTimeAt(display_time) : clock_.Now();
-  return renderer->ImagesAt(SubtitleTimeLocked(media_time), width, height,
-                            video_width_, video_height_);
+  const int64_t time = SubtitleTimeLocked(media_time);
+  if (ExternalSubtitleManager::IsExternalStream(subtitle_stream_)) {
+    return external_subtitles_.ImagesAt(subtitle_stream_, time, width, height,
+                                        video_width_, video_height_);
+  }
+  return ContainerSubtitleLocked()->ImagesAt(time, width, height, video_width_,
+                                             video_height_);
 }
 
 std::string Player::subtitle(int64_t display_time) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  SubtitleRenderer* renderer = SelectedSubtitleLocked();
-  if (!renderer) {
+  if (!HasSelectedSubtitleLocked()) {
     return std::string();
   }
   const int64_t media_time =
       display_time ? clock_.MediaTimeAt(display_time) : clock_.Now();
-  return renderer->TextAt(SubtitleTimeLocked(media_time));
+  return SubtitleTextAtLocked(media_time);
 }
 
 bool Player::HasNewFrame(int64_t display_time) const {
@@ -3010,14 +3034,14 @@ void Player::UpdateVideoSizeLocked() {
 void Player::UpdateSubtitleLocked() {
   std::string text;
   uint64_t images = 0;
-  if (SubtitleRenderer* renderer = SelectedSubtitleLocked()) {
+  if (HasSelectedSubtitleLocked()) {
     // Keep the old text until a seek lands.
     if (seek_pending_ || seek_in_progress_ || prerolling_) {
       return;
     }
-    const int64_t now = SubtitleTimeLocked(clock_.Now());
-    text = renderer->TextAt(now);
-    images = renderer->ImagesKeyAt(now);
+    const int64_t now = clock_.Now();
+    text = SubtitleTextAtLocked(now);
+    images = SubtitleImagesKeyAtLocked(now);
   }
   if (text != subtitle_text_ || images != subtitle_images_key_) {
     subtitle_text_ = std::move(text);
@@ -3146,10 +3170,10 @@ bool Player::SettledForTesting(int64_t until) const {
       (width != video_width_ || height != video_height_)) {
     return false;
   }
-  if (const SubtitleRenderer* renderer = SelectedSubtitleLocked()) {
-    const int64_t now = SubtitleTimeLocked(clock_.Now());
-    if (renderer->TextAt(now) != subtitle_text_ ||
-        renderer->ImagesKeyAt(now) != subtitle_images_key_) {
+  if (HasSelectedSubtitleLocked()) {
+    const int64_t now = clock_.Now();
+    if (SubtitleTextAtLocked(now) != subtitle_text_ ||
+        SubtitleImagesKeyAtLocked(now) != subtitle_images_key_) {
       return false;
     }
   }
