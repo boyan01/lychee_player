@@ -1402,8 +1402,9 @@ if [ "$(uname)" = Darwin ]; then
     --native --seconds 1 "$media/hdr_pq.mp4"
 fi
 # Windows native HDR has a fixed, independently readable encoding even on
-# an SDR monitor. MF always uploads software output to D3D11 textures.
-if [ "$windows" = 1 ]; then
+# an SDR monitor. MF always uploads software output to D3D11 textures, which
+# requires a hardware adapter (WARP has no shared D3D11 textures).
+if [ "$windows" = 1 ] && [ "${NO_HW:-0}" != 1 ]; then
   if [ "$has_hevc" = 1 ]; then
     par expect d3d11-hdr-pq "frame_type=128 " \
       "native frame: R10G10B10A2 transfer=16 primaries=9 rgb10=" \
@@ -1607,7 +1608,10 @@ par audio audio-loop "$media/loop.mp4" --max-gap 1 -- --loop --seconds 8
 par audio audio-loop-mkv "$media/h264_aac.mkv" --max-gap 1 -- --loop --seconds 14
 par audio audio-loop-ts "$media/keyframes.ts" --max-gap 1 -- --loop --seconds 14
 [ "$has_vp9" != 1 ] || par audio audio-loop-webm "$media/vp9_opus.webm" --max-gap 1 -- --loop --seconds 12
-par audio audio-loop-mp3 "$media/audio_only.mp3" --max-gap 1 -- --loop --seconds 10
+# 880 Hz (twice the 440 Hz default threshold target) plus LAME's start/end
+# MDCT ringing reaches ~0.005-0.006 even at zero sample slip; a 1-sample
+# phase jump at 880 Hz is ~0.014 and a cut is >0.05.
+par audio audio-loop-mp3 "$media/audio_only.mp3" --threshold 0.008 --max-gap 1 -- --loop --seconds 10
 par audio audio-loop-flac "$media/flac.mkv" --max-gap 1 -- --loop --seconds 7
 par audio audio-rate "$media/h264_aac.mp4" -- --seconds 4 --rate 1.5 --rate-after 1
 par audio audio-seek-mkv "$media/h264_aac.mkv" -- --seconds 4 --seek 5.237 --seek-after 1
@@ -1630,8 +1634,9 @@ par audio audio-gain-peak "$media/h264_aac.mp4" --threshold 0.02 --min-peak 0.45
 par audio audio-fade "$media/h264_aac.mp4" --expect-gap 300 -- --seconds 3.5 \
   --fade 1:0:500 --fade 2.2:1:300 --audio-samples 0.5:256 --audio-samples 1.3:1024
 par audio audio-switch "$media/h264_aac.mp4" -- --seconds 4 --switch-after 1 "$media/h264_aac.mkv"
-# The next item joined without a gap: the sine runs on through the join.
-par audio audio-next "$media/loop.mp4" --max-gap 1 -- --next "$media/loop.mp4"
+# The next item joined without a gap: the sine runs on through the join,
+# then stops with a fade-out (before the synthetic sine's abrupt 6 s EOF).
+par audio audio-next "$media/loop.mp4" --max-gap 1 -- --next "$media/loop.mp4" --seconds 5
 # Looping: back to the start without ENDED or BUFFERING, and without
 # stopping: a frame held too long at the jump is a glitch.
 par expect loop "summary: state=ready" "loops=2" "summary:.*backward_jumps=0 " "summary:.*glitches=0 " \

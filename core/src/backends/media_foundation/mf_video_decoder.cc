@@ -7,6 +7,7 @@
 #include <wmcodecdsp.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <mutex>
 
@@ -22,12 +23,27 @@ using Microsoft::WRL::ComPtr;
 constexpr int kMaxConsecutiveErrors = 10;
 constexpr size_t kMaxIdleCpuBuffers = 8;
 
-inline uint8_t ClampByte(int value) {
-  return static_cast<uint8_t>(std::clamp(value, 0, 255));
+// Clamping lookup table for YUV->RGB fixed-point output, indexed by
+// value + kClampBias. Avoids per-pixel function calls in unoptimized builds.
+constexpr int kClampBias = 384;
+constexpr int kClampSize = 1024;
+
+const uint8_t* ClampLut() {
+  static const std::array<uint8_t, kClampSize> kLut = [] {
+    std::array<uint8_t, kClampSize> lut{};
+    for (int i = 0; i < kClampSize; ++i) {
+      const int v = i - kClampBias;
+      lut[static_cast<size_t>(i)] =
+          static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
+    }
+    return lut;
+  }();
+  return kLut.data() + kClampBias;
 }
 
 inline uint8_t FloatToByte(float value) {
-  return static_cast<uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+  const float clamped = value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+  return static_cast<uint8_t>(clamped * 255.0f + 0.5f);
 }
 
 bool IsFullRange(DXGI_COLOR_SPACE_TYPE color_space) {
@@ -206,37 +222,73 @@ void ConvertNv12ToBgra(const uint8_t* data,
   const int gv = static_cast<int>(std::lround(gv_f * uv_scale_f * 65536.0f));
   const int bu = static_cast<int>(std::lround(bu_f * uv_scale_f * 65536.0f));
 
+  int y_table[256];
+  for (int i = 0; i < 256; ++i) {
+    y_table[i] = (i - y_off) * y_scale + 32768;
+  }
+  const uint8_t* clamp = ClampLut();
+
   const uint8_t* uv_base = data + pitch * static_cast<size_t>(coded_height);
   const int cw = (width + 1) / 2;
   const int ch = (height + 1) / 2;
+  const int pairs = width >> 1;
+  const bool odd_width = (width & 1) != 0;
   const size_t dst_stride = static_cast<size_t>(width) * 4;
 
   for (int y = 0; y < height; ++y) {
     const uint8_t* y_row = data + static_cast<size_t>(y) * pitch;
     const int cy = y >> 1;
-    const int cy_adj = (y & 1) ? std::min(cy + 1, ch - 1) : std::max(cy - 1, 0);
+    const int cy_adj =
+        (y & 1) ? (cy + 1 < ch ? cy + 1 : ch - 1) : (cy > 0 ? cy - 1 : 0);
     const uint8_t* uv0 = uv_base + static_cast<size_t>(cy) * pitch;
     const uint8_t* uv1 = uv_base + static_cast<size_t>(cy_adj) * pitch;
     uint8_t* out = dst + static_cast<size_t>(y) * dst_stride;
 
-    for (int x = 0; x < width; ++x) {
-      const int cx = x >> 1;
-      const int cx_adj =
-          (x & 1) ? std::min(cx + 1, cw - 1) : std::max(cx - 1, 0);
-      const int i0 = cx * 2;
-      const int i1 = cx_adj * 2;
-      const int u =
-          (9 * uv0[i0] + 3 * uv0[i1] + 3 * uv1[i0] + uv1[i1] + 8) >> 4;
-      const int v = (9 * uv0[i0 + 1] + 3 * uv0[i1 + 1] + 3 * uv1[i0 + 1] +
-                     uv1[i1 + 1] + 8) >>
-                    4;
-      const int yv = (static_cast<int>(y_row[x]) - y_off) * y_scale;
-      const int du = u - 128;
-      const int dv = v - 128;
-      out[4 * x + 0] = ClampByte((yv + bu * du + 32768) >> 16);
-      out[4 * x + 1] = ClampByte((yv + gu * du + gv * dv + 32768) >> 16);
-      out[4 * x + 2] = ClampByte((yv + rv * dv + 32768) >> 16);
-      out[4 * x + 3] = 255;
+    int u_prev = 3 * uv0[0] + uv1[0];
+    int v_prev = 3 * uv0[1] + uv1[1];
+    int u_cur = u_prev;
+    int v_cur = v_prev;
+
+    for (int cx = 0; cx < pairs; ++cx) {
+      int u_next = u_cur;
+      int v_next = v_cur;
+      if (cx + 1 < cw) {
+        const int next_i = (cx + 1) * 2;
+        u_next = 3 * uv0[next_i] + uv1[next_i];
+        v_next = 3 * uv0[next_i + 1] + uv1[next_i + 1];
+      }
+
+      const int du0 = ((3 * u_cur + u_prev + 8) >> 4) - 128;
+      const int dv0 = ((3 * v_cur + v_prev + 8) >> 4) - 128;
+      const int y0 = y_table[y_row[0]];
+      out[0] = clamp[(y0 + bu * du0) >> 16];
+      out[1] = clamp[(y0 + gu * du0 + gv * dv0) >> 16];
+      out[2] = clamp[(y0 + rv * dv0) >> 16];
+      out[3] = 255;
+
+      const int du1 = ((3 * u_cur + u_next + 8) >> 4) - 128;
+      const int dv1 = ((3 * v_cur + v_next + 8) >> 4) - 128;
+      const int y1 = y_table[y_row[1]];
+      out[4] = clamp[(y1 + bu * du1) >> 16];
+      out[5] = clamp[(y1 + gu * du1 + gv * dv1) >> 16];
+      out[6] = clamp[(y1 + rv * dv1) >> 16];
+      out[7] = 255;
+
+      u_prev = u_cur;
+      v_prev = v_cur;
+      u_cur = u_next;
+      v_cur = v_next;
+      y_row += 2;
+      out += 8;
+    }
+    if (odd_width) {
+      const int du0 = ((3 * u_cur + u_prev + 8) >> 4) - 128;
+      const int dv0 = ((3 * v_cur + v_prev + 8) >> 4) - 128;
+      const int y0 = y_table[y_row[0]];
+      out[0] = clamp[(y0 + bu * du0) >> 16];
+      out[1] = clamp[(y0 + gu * du0 + gv * dv0) >> 16];
+      out[2] = clamp[(y0 + rv * dv0) >> 16];
+      out[3] = 255;
     }
   }
 }
@@ -248,25 +300,106 @@ void ConvertP010ToBgra(const uint8_t* data,
                        int height,
                        DXGI_COLOR_SPACE_TYPE color_space,
                        uint8_t* dst) {
-  float rv = 0.0f, gu = 0.0f, gv = 0.0f, bu = 0.0f;
-  YuvMatrix(color_space, &rv, &gu, &gv, &bu);
+  float rv_f = 0.0f, gu_f = 0.0f, gv_f = 0.0f, bu_f = 0.0f;
+  YuvMatrix(color_space, &rv_f, &gu_f, &gv_f, &bu_f);
   const bool full = IsFullRange(color_space);
   const bool pq = IsPqColorSpace(color_space);
   const bool hlg = IsHlgColorSpace(color_space);
-  const float y_off = full ? 0.0f : 64.0f;
-  const float y_scale = full ? (1.0f / 1023.0f) : (1.0f / 876.0f);
-  const float uv_scale = full ? (1.0f / 1023.0f) : (1.0f / 896.0f);
 
   const uint8_t* uv_base = data + pitch * static_cast<size_t>(coded_height);
   const int cw = (width + 1) / 2;
   const int ch = (height + 1) / 2;
+  const int pairs = width >> 1;
+  const bool odd_width = (width & 1) != 0;
   const size_t dst_stride = static_cast<size_t>(width) * 4;
+
+  if (!pq && !hlg) {
+    // 10-bit SDR: fixed-point conversion avoids float overhead in debug builds.
+    const int y_off = full ? 0 : 64;
+    const float y_scale_f = full ? (255.0f / 1023.0f) : (255.0f / 876.0f);
+    const float uv_scale_f = full ? (255.0f / 1023.0f) : (255.0f / 896.0f);
+    const int y_scale = static_cast<int>(std::lround(y_scale_f * 65536.0f));
+    const int rv = static_cast<int>(std::lround(rv_f * uv_scale_f * 65536.0f));
+    const int gu = static_cast<int>(std::lround(gu_f * uv_scale_f * 65536.0f));
+    const int gv = static_cast<int>(std::lround(gv_f * uv_scale_f * 65536.0f));
+    const int bu = static_cast<int>(std::lround(bu_f * uv_scale_f * 65536.0f));
+    const uint8_t* clamp = ClampLut();
+
+    for (int y = 0; y < height; ++y) {
+      const auto* y_row = reinterpret_cast<const uint16_t*>(
+          data + static_cast<size_t>(y) * pitch);
+      const int cy = y >> 1;
+      const int cy_adj =
+          (y & 1) ? (cy + 1 < ch ? cy + 1 : ch - 1) : (cy > 0 ? cy - 1 : 0);
+      const auto* uv0 = reinterpret_cast<const uint16_t*>(
+          uv_base + static_cast<size_t>(cy) * pitch);
+      const auto* uv1 = reinterpret_cast<const uint16_t*>(
+          uv_base + static_cast<size_t>(cy_adj) * pitch);
+      uint8_t* out = dst + static_cast<size_t>(y) * dst_stride;
+
+      int u_prev = 3 * (uv0[0] >> 6) + (uv1[0] >> 6);
+      int v_prev = 3 * (uv0[1] >> 6) + (uv1[1] >> 6);
+      int u_cur = u_prev;
+      int v_cur = v_prev;
+
+      for (int cx = 0; cx < pairs; ++cx) {
+        int u_next = u_cur;
+        int v_next = v_cur;
+        if (cx + 1 < cw) {
+          const int next_i = (cx + 1) * 2;
+          u_next = 3 * (uv0[next_i] >> 6) + (uv1[next_i] >> 6);
+          v_next = 3 * (uv0[next_i + 1] >> 6) + (uv1[next_i + 1] >> 6);
+        }
+
+        const int du0 = ((3 * u_cur + u_prev + 8) >> 4) - 512;
+        const int dv0 = ((3 * v_cur + v_prev + 8) >> 4) - 512;
+        const int y0 =
+            (static_cast<int>(y_row[0] >> 6) - y_off) * y_scale + 32768;
+        out[0] = clamp[(y0 + bu * du0) >> 16];
+        out[1] = clamp[(y0 + gu * du0 + gv * dv0) >> 16];
+        out[2] = clamp[(y0 + rv * dv0) >> 16];
+        out[3] = 255;
+
+        const int du1 = ((3 * u_cur + u_next + 8) >> 4) - 512;
+        const int dv1 = ((3 * v_cur + v_next + 8) >> 4) - 512;
+        const int y1 =
+            (static_cast<int>(y_row[1] >> 6) - y_off) * y_scale + 32768;
+        out[4] = clamp[(y1 + bu * du1) >> 16];
+        out[5] = clamp[(y1 + gu * du1 + gv * dv1) >> 16];
+        out[6] = clamp[(y1 + rv * dv1) >> 16];
+        out[7] = 255;
+
+        u_prev = u_cur;
+        v_prev = v_cur;
+        u_cur = u_next;
+        v_cur = v_next;
+        y_row += 2;
+        out += 8;
+      }
+      if (odd_width) {
+        const int du0 = ((3 * u_cur + u_prev + 8) >> 4) - 512;
+        const int dv0 = ((3 * v_cur + v_prev + 8) >> 4) - 512;
+        const int y0 =
+            (static_cast<int>(y_row[0] >> 6) - y_off) * y_scale + 32768;
+        out[0] = clamp[(y0 + bu * du0) >> 16];
+        out[1] = clamp[(y0 + gu * du0 + gv * dv0) >> 16];
+        out[2] = clamp[(y0 + rv * dv0) >> 16];
+        out[3] = 255;
+      }
+    }
+    return;
+  }
+
+  const float y_off = full ? 0.0f : 64.0f;
+  const float y_scale = full ? (1.0f / 1023.0f) : (1.0f / 876.0f);
+  const float uv_scale = full ? (1.0f / 1023.0f) : (1.0f / 896.0f);
 
   for (int y = 0; y < height; ++y) {
     const auto* y_row = reinterpret_cast<const uint16_t*>(
         data + static_cast<size_t>(y) * pitch);
     const int cy = y >> 1;
-    const int cy_adj = (y & 1) ? std::min(cy + 1, ch - 1) : std::max(cy - 1, 0);
+    const int cy_adj =
+        (y & 1) ? (cy + 1 < ch ? cy + 1 : ch - 1) : (cy > 0 ? cy - 1 : 0);
     const auto* uv0 = reinterpret_cast<const uint16_t*>(
         uv_base + static_cast<size_t>(cy) * pitch);
     const auto* uv1 = reinterpret_cast<const uint16_t*>(
@@ -276,7 +409,7 @@ void ConvertP010ToBgra(const uint8_t* data,
     for (int x = 0; x < width; ++x) {
       const int cx = x >> 1;
       const int cx_adj =
-          (x & 1) ? std::min(cx + 1, cw - 1) : std::max(cx - 1, 0);
+          (x & 1) ? (cx + 1 < cw ? cx + 1 : cw - 1) : (cx > 0 ? cx - 1 : 0);
       const int i0 = cx * 2;
       const int i1 = cx_adj * 2;
       const float u10 = (9.0f * static_cast<float>(uv0[i0] >> 6) +
@@ -292,12 +425,8 @@ void ConvertP010ToBgra(const uint8_t* data,
       const float yv = (static_cast<float>(y_row[x] >> 6) - y_off) * y_scale;
       const float du = (u10 - 512.0f) * uv_scale;
       const float dv = (v10 - 512.0f) * uv_scale;
-      Float3 rgb = {yv + rv * dv, yv + gu * du + gv * dv, yv + bu * du};
-      if (pq) {
-        rgb = NitsToSdr(PqToNits(rgb));
-      } else if (hlg) {
-        rgb = NitsToSdr(HlgToNits(rgb));
-      }
+      Float3 rgb = {yv + rv_f * dv, yv + gu_f * du + gv_f * dv, yv + bu_f * du};
+      rgb = pq ? NitsToSdr(PqToNits(rgb)) : NitsToSdr(HlgToNits(rgb));
       out[4 * x + 0] = FloatToByte(rgb.z);
       out[4 * x + 1] = FloatToByte(rgb.y);
       out[4 * x + 2] = FloatToByte(rgb.x);
@@ -557,11 +686,13 @@ bool MFVideoDecoder::CreateDevice(std::string* error) {
       adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
       nullptr, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
       &d3d11_device_, nullptr, nullptr);
-  if (FAILED(hr) && !hardware_ && !adapter) {
-    // No GPU: software decoding converts frames on WARP.
-    hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
-                           D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0,
-                           D3D11_SDK_VERSION, &d3d11_device_, nullptr, nullptr);
+  if (FAILED(hr) && !hardware_) {
+    // No GPU or adapter without D3D11 video support (e.g. WARP): retry
+    // without D3D11_CREATE_DEVICE_VIDEO_SUPPORT.
+    hr = D3D11CreateDevice(
+        adapter, adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP,
+        nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d3d11_device_, nullptr,
+        nullptr);
   }
   if (FAILED(hr)) {
     *error = "mediafoundation: D3D11CreateDevice: " + HResultString(hr);
