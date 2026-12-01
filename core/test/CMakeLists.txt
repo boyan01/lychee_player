@@ -36,7 +36,8 @@ add_executable(lychee_unittests
 )
 get_target_property(_lychee_sources lychee SOURCES)
 set(_lychee_test_sources)
-foreach(_source src/backends/matroska/matroska_demuxer.cc
+foreach(_source src/backends/matroska/ebml.cc
+                src/backends/matroska/matroska_demuxer.cc
                 src/media/text_subtitle_decoder.cc)
   if(NOT _source IN_LIST _lychee_sources)
     list(APPEND _lychee_test_sources ../${_source})
@@ -45,7 +46,9 @@ endforeach()
 if(NOT WIN32)
   target_sources(lychee_unittests PRIVATE matroska_demuxer_test.cc)
 else()
-  list(REMOVE_ITEM _lychee_test_sources ../src/backends/matroska/matroska_demuxer.cc)
+  list(REMOVE_ITEM _lychee_test_sources
+       ../src/backends/matroska/ebml.cc
+       ../src/backends/matroska/matroska_demuxer.cc)
 endif()
 target_sources(lychee_unittests PRIVATE ${_lychee_test_sources})
 if(WIN32)

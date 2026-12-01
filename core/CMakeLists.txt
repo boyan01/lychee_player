@@ -116,6 +116,7 @@ if(ANDROID)
     src/backends/segmented/segment_reader.cc
     src/backends/segmented/segmented_demuxer.cc
     src/backends/segmented/segmented_playlist.cc
+    src/backends/matroska/ebml.cc
     src/backends/matroska/matroska_demuxer.cc
     src/backends/mp2t/ts_demuxer.cc
     src/backends/mp2t/ts_parser.cc
@@ -152,6 +153,7 @@ if(WIN32)
     src/backends/segmented/segment_reader.cc
     src/backends/segmented/segmented_demuxer.cc
     src/backends/segmented/segmented_playlist.cc
+    src/backends/matroska/ebml.cc
     src/backends/matroska/matroska_demuxer.cc
     src/media/elementary_stream.cc
     src/backends/mp2t/ts_demuxer.cc
@@ -190,6 +192,7 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
     src/backends/iconv/text_encoding.cc
     src/backends/linux/pulse_audio_sink.cc
     src/backends/linux/subtitle_image.cc
+    src/backends/matroska/ebml.cc
     src/backends/matroska/matroska_demuxer.cc
     src/backends/mp2t/ts_demuxer.cc
     src/backends/mp2t/ts_parser.cc
@@ -227,6 +230,7 @@ if(APPLE)
     src/backends/segmented/segment_reader.cc
     src/backends/segmented/segmented_demuxer.cc
     src/backends/segmented/segmented_playlist.cc
+    src/backends/matroska/ebml.cc
     src/backends/matroska/matroska_demuxer.cc
     src/media/elementary_stream.cc
     src/backends/mp2t/ts_demuxer.cc
