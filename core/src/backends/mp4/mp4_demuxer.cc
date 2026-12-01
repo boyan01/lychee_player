@@ -15,6 +15,7 @@
 #include "base/log.h"
 #include "base/url.h"
 #include "media/error.h"
+#include "media/sidx.h"
 #include "media/subtitle_image.h"
 
 namespace lychee {
@@ -1346,49 +1347,37 @@ void Mp4Demuxer::ReadSidx() {
     if (type != FourCC("sidx") || size > kMaxIndexSize) {
       continue;
     }
-    std::vector<uint8_t> sidx(size - header);
-    if (ReadFully(box_offset + static_cast<int64_t>(header), sidx.data(),
-                  sidx.size()) != LoadResult::kLoaded) {
+    std::vector<uint8_t> sidx_bytes(size - header);
+    if (ReadFully(box_offset + static_cast<int64_t>(header), sidx_bytes.data(),
+                  sidx_bytes.size()) != LoadResult::kLoaded) {
       return;
     }
-    Reader reader(sidx.data(), sidx.size());
-    int version = reader.U8();
-    reader.Skip(3);
-    uint32_t id = reader.U32();
-    int64_t timescale = reader.U32();
-    auto time =
-        static_cast<int64_t>(version == 1 ? reader.U64() : reader.U32());
-    uint64_t first_offset = version == 1 ? reader.U64() : reader.U32();
-    reader.Skip(2);
-    uint16_t count = reader.U16();
+    SidxBox sidx;
+    if (!ParseSidxPayload(sidx_bytes.data(), sidx_bytes.size(), offset,
+                          &sidx)) {
+      return;
+    }
     // Another track's index (one per track) points at the same moofs, but
     // its times are in its own timescale.
-    auto track = std::find_if(tracks_.begin(), tracks_.end(),
-                              [id](const Track& t) { return t.id == id; });
-    if (!reader.ok() || timescale <= 0 || track == tracks_.end() ||
-        track - tracks_.begin() != seek_track_ ||
-        first_offset > static_cast<uint64_t>(file_size_)) {
+    auto track = std::find_if(
+        tracks_.begin(), tracks_.end(),
+        [id = sidx.reference_id](const Track& t) { return t.id == id; });
+    if (track == tracks_.end() || track - tracks_.begin() != seek_track_ ||
+        sidx.first_offset > static_cast<uint64_t>(file_size_)) {
       continue;
     }
     std::vector<SeekPoint> points;
-    int64_t moof = offset + static_cast<int64_t>(first_offset);
-    time = ClampTicks(time);
-    for (uint16_t i = 0; i < count; ++i) {
-      uint32_t reference = reader.U32();
-      uint32_t duration = reader.U32();
-      reader.Skip(4);  // SAP
-      if (!reader.ok() || (reference & 0x80000000) || moof >= file_size_) {
-        // A sidx of sidx boxes is not followed.
+    points.reserve(sidx.entries.size());
+    for (const SidxEntry& entry : sidx.entries) {
+      if (entry.offset >= file_size_) {
         return;
       }
-      points.push_back({Rescale(time, timescale) -
+      points.push_back({Rescale(entry.pts_ticks, sidx.timescale) -
                             Rescale(track->media_time, track->timescale) +
                             track->empty,
-                        moof});
-      moof += reference;
-      time = ClampTicks(time + duration);
+                        entry.offset});
     }
-    if (moof != file_size_ || points.empty()) {
+    if (sidx.end_offset != file_size_ || points.empty()) {
       return;
     }
     seek_points_ = std::move(points);

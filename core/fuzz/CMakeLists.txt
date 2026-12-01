@@ -50,6 +50,7 @@ add_library(lychee_parsers STATIC
   ${_src}/media/data_source.cc
   ${_src}/media/elementary_stream.cc
   ${_src}/media/pgs_subtitle_decoder.cc
+  ${_src}/media/sidx.cc
   ${_src}/media/subtitle_decoder.cc
   ${_src}/media/subtitle_file.cc
   ${_src}/media/text_subtitle_decoder.cc

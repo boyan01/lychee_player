@@ -58,6 +58,7 @@ set(LYCHEE_SOURCES
   src/media/pcm_audio_decoder.cc
   src/media/pgs_subtitle_decoder.cc
   src/media/resampler.cc
+  src/media/sidx.cc
   src/media/subtitle_decoder.cc
   src/media/subtitle_file.cc
   src/media/text_subtitle_decoder.cc

@@ -8,6 +8,7 @@
 
 #include "backends/dash/xml.h"
 #include "base/url.h"
+#include "media/sidx.h"
 
 namespace lychee {
 
@@ -511,69 +512,17 @@ bool ParseSidx(const uint8_t* data,
                size_t size,
                int64_t offset,
                std::vector<DashSubsegment>* subsegments) {
-  auto u32 = [data](size_t at) {
-    return (uint32_t{data[at]} << 24) | (uint32_t{data[at + 1]} << 16) |
-           (uint32_t{data[at + 2]} << 8) | uint32_t{data[at + 3]};
-  };
-  auto u64 = [&u32](size_t at) {
-    return (uint64_t{u32(at)} << 32) | u32(at + 4);
-  };
   subsegments->clear();
-  if (size < 8 || data[4] != 's' || data[5] != 'i' || data[6] != 'd' ||
-      data[7] != 'x') {
+  SidxBox sidx;
+  if (!ParseSidxBox(data, size, offset, &sidx)) {
     return false;
   }
-  uint64_t box_size = u32(0);
-  size_t at = 8;
-  if (box_size == 1) {
-    if (size < 16) {
-      return false;
-    }
-    box_size = u64(8);
-    at = 16;
-  }
-  if (size < at + 12) {
-    return false;
-  }
-  const uint8_t version = data[at];
-  at += 4;  // Version and flags.
-  at += 4;  // reference_ID.
-  const uint32_t timescale = u32(at);
-  at += 4;
-  uint64_t first_offset;
-  if (version == 0) {
-    if (size < at + 8) return false;
-    first_offset = u32(at + 4);
-    at += 8;
-  } else {
-    if (size < at + 16) return false;
-    first_offset = u64(at + 8);
-    at += 16;
-  }
-  if (size < at + 4 || timescale == 0 || box_size < at ||
-      box_size > (uint64_t{1} << 40) || first_offset > (uint64_t{1} << 50)) {
-    return false;
-  }
-  const uint16_t count =
-      static_cast<uint16_t>((data[at + 2] << 8) | data[at + 3]);
-  at += 4;
-  if (size < at + size_t{count} * 12) {
-    return false;
-  }
-  int64_t position = offset + static_cast<int64_t>(box_size) +
-                     static_cast<int64_t>(first_offset);
-  for (uint16_t i = 0; i < count; ++i, at += 12) {
-    const uint32_t reference = u32(at);
-    if (reference & 0x80000000u) {
-      // Another sidx: hierarchical indexes are not read.
-      subsegments->clear();
-      return false;
-    }
+  subsegments->reserve(sidx.entries.size());
+  for (const SidxEntry& entry : sidx.entries) {
     DashSubsegment subsegment;
-    subsegment.offset = position;
-    subsegment.length = reference & 0x7fffffffu;
-    subsegment.duration = ToMicros(u32(at + 4), timescale);
-    position += subsegment.length;
+    subsegment.offset = entry.offset;
+    subsegment.length = entry.size;
+    subsegment.duration = ToMicros(entry.duration_ticks, sidx.timescale);
     subsegments->push_back(subsegment);
   }
   return !subsegments->empty();
