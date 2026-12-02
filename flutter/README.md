@@ -1,6 +1,6 @@
 # lychee_player
 
-[![pub](https://img.shields.io/pub/v/lychee_player?include_prereleases)](https://pub.dev/packages/lychee_player) [![pub points](https://img.shields.io/pub/points/lychee_player)](https://pub.dev/packages/lychee_player/score) [![CI](https://github.com/boyan01/lychee_player/actions/workflows/ci.yml/badge.svg)](https://github.com/boyan01/lychee_player/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/github/license/boyan01/lychee_player)](https://github.com/boyan01/lychee_player/blob/main/LICENSE)
+[![pub](https://img.shields.io/pub/v/lychee_player?include_prereleases)](https://pub.dev/packages/lychee_player) [![pub points](https://img.shields.io/pub/points/lychee_player)](https://pub.dev/packages/lychee_player/score) [![CI](https://github.com/boyan01/lychee-player/actions/workflows/ci.yml/badge.svg)](https://github.com/boyan01/lychee-player/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/github/license/boyan01/lychee-player)](https://github.com/boyan01/lychee-player/blob/main/LICENSE)
 
 A video and audio player for Flutter on Android, iOS, macOS, Windows and
 Linux. It decodes on the GPU with each platform's own decoders and shows
@@ -183,7 +183,7 @@ app needs `libgtk-3-0`, `libpulse0`, `libpng16-16`, `libva2`,
 `libva-drm2`, `libdrm2`, `libgnutls30` and `zlib1g`. With NVIDIA's driver,
 an app that quits while a video plays can crash in `libnvidia-eglcore`;
 destroy the window in the runner's `shutdown`, as the
-[example's runner](https://github.com/boyan01/lychee_player/blob/main/flutter/example/linux/runner/my_application.cc)
+[example's runner](https://github.com/boyan01/lychee-player/blob/main/flutter/example/linux/runner/my_application.cc)
 does.
 
 ## Downloads during the build
@@ -193,7 +193,7 @@ Android, iOS and macOS download the prebuilt core (`lychee` AAR and
 GitHub release, checked against SHA-256s pinned in the package. Windows
 and Linux compile the core from source without downloading FFmpeg on
 Windows. Where GitHub is slow or blocked, point `LYCHEE_PREBUILT_URL` at
-a mirror of `https://github.com/boyan01/lychee_player/releases/download`
+a mirror of `https://github.com/boyan01/lychee-player/releases/download`
 (https for Swift Package Manager). On Linux, `LYCHEE_FFMPEG_ROOT` uses a
 local FFmpeg instead (such as from `tool/build_ffmpeg.sh`).
 
@@ -208,4 +208,4 @@ the prebuilt core already carries (`lychee.framework`, and
 `META-INF/lychee/THIRD_PARTY_NOTICES` in Android APKs).
 
 Source, roadmap and the native SDKs (Swift, Kotlin, Rust):
-https://github.com/boyan01/lychee_player
+https://github.com/boyan01/lychee-player

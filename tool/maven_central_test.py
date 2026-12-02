@@ -47,7 +47,7 @@ class CentralTest(unittest.TestCase):
                         f"<groupId>io.github.boyan01.lychee</groupId><artifactId>{artifact}</artifactId>"
                         f"<version>{VERSION}</version><packaging>aar</packaging>"
                         "<name>Lychee</name><description>Media player</description>"
-                        "<url>https://github.com/boyan01/lychee_player</url>"
+                        "<url>https://github.com/boyan01/lychee-player</url>"
                         "<licenses><license><name>MIT</name><url>https://opensource.org/license/mit</url>"
                         "</license></licenses><developers><developer><id>test</id><name>Test</name>"
                         "</developer></developers><scm><connection>scm:git:https://example.org/repo.git"

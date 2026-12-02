@@ -10,7 +10,7 @@ without Flutter. Add it by URL; it takes the prebuilt core from the
 GitHub release:
 
 ```swift
-.package(url: "https://github.com/boyan01/lychee_player", from: "2.0.0")
+.package(url: "https://github.com/boyan01/lychee-player", from: "2.0.0")
 ```
 
 In this repository, `sdk/apple` is the same package as a local one, built

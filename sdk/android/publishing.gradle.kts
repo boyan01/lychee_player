@@ -22,7 +22,7 @@ extensions.configure<PublishingExtension> {
         pom {
             name.set("Lychee Android SDK")
             description.set("Android media player with Kotlin and C interfaces.")
-            url.set("https://github.com/boyan01/lychee_player")
+            url.set("https://github.com/boyan01/lychee-player")
             licenses {
                 license {
                     name.set("MIT License")
@@ -43,9 +43,9 @@ extensions.configure<PublishingExtension> {
                 }
             }
             scm {
-                url.set("https://github.com/boyan01/lychee_player")
-                connection.set("scm:git:https://github.com/boyan01/lychee_player.git")
-                developerConnection.set("scm:git:ssh://git@github.com/boyan01/lychee_player.git")
+                url.set("https://github.com/boyan01/lychee-player")
+                connection.set("scm:git:https://github.com/boyan01/lychee-player.git")
+                developerConnection.set("scm:git:ssh://git@github.com/boyan01/lychee-player.git")
                 tag.set("v$sdkVersion")
             }
         }

@@ -39,13 +39,13 @@ tool/release.sh sbom /tmp/dist    # lychee_player-VERSION.spdx.json
 ```
 
 Anyone can check an asset against the workflow that built it:
-`gh attestation verify ASSET --repo boyan01/lychee_player` (provenance;
+`gh attestation verify ASSET --repo boyan01/lychee-player` (provenance;
 `--predicate-type https://spdx.dev/Document/v2.3` for the SBOM).
 
 Once per repository: a deploy key with write access whose private key is
 the secret `RELEASE_DEPLOY_KEY` (the workflow's own token cannot start
 `publish.yml`), a GitHub environment `pub.dev`, and automated publishing
-on the package's pub.dev Admin page (repository `boyan01/lychee_player`,
+on the package's pub.dev Admin page (repository `boyan01/lychee-player`,
 tag pattern `v{{version}}`, environment `pub.dev`).
 
 The Android publication is automatically sent to Maven Central after

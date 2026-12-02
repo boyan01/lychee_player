@@ -58,7 +58,7 @@ Pod::Spec.new do |s|
   s.name             = 'lychee_player'
   s.version          = '1.0.0'
   s.summary          = 'A cross-platform media player for Flutter.'
-  s.homepage         = 'https://github.com/boyan01/lychee_player'
+  s.homepage         = 'https://github.com/boyan01/lychee-player'
   s.license          = { :file => '../LICENSE' }
   s.author           = { 'boyan01' => 'https://github.com/boyan01' }
   s.source           = { :path => '.' }

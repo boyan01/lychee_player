@@ -74,7 +74,7 @@ The FFmpeg libraries are built without --enable-gpl and without
 --enable-nonfree, on every platform by tool/build_ffmpeg.sh in the
 lychee_player repository from the FFmpeg release whose source is
 attached to each lychee_player release
-(https://github.com/boyan01/lychee_player/releases,
+(https://github.com/boyan01/lychee-player/releases,
 ffmpeg-VERSION.tar.xz), with the accompanying patches to
 libavformat/hls.c: ffmpeg-hls-subtitle-buffers.patch fixing subtitle
 buffer ownership, and ffmpeg-hls-https-io-open.patch opening https

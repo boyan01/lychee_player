@@ -2,7 +2,7 @@
 //
 // LycheePlayer (sdk/apple) for apps that add this repository by URL:
 //
-//   .package(url: "https://github.com/boyan01/lychee_player", from: "2.0.0")
+//   .package(url: "https://github.com/boyan01/lychee-player", from: "2.0.0")
 //
 // The same package as sdk/apple/Package.swift, which builds against the
 // xcframework in flutter/darwin/Frameworks; this one takes it from the
@@ -12,7 +12,7 @@
 import PackageDescription
 
 let release = (
-  url: "https://github.com/boyan01/lychee_player/releases/download/v2.0.0",
+  url: "https://github.com/boyan01/lychee-player/releases/download/v2.0.0",
   checksum: "2cc86c50b9fe2dc9a5d2ae45297e6458cad82af38f986c8032fc7bcf7ff74197"
 )
 

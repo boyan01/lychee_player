@@ -113,7 +113,7 @@ dokka {
         jdkVersion.set(17)
         sourceLink {
             localDirectory.set(file("src/main/kotlin"))
-            remoteUrl("https://github.com/boyan01/lychee_player/blob/v$lycheeVersion/sdk/android/${project.name}/src/main/kotlin")
+            remoteUrl("https://github.com/boyan01/lychee-player/blob/v$lycheeVersion/sdk/android/${project.name}/src/main/kotlin")
             remoteLineSuffix.set("#L")
         }
     }
