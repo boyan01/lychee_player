@@ -324,9 +324,11 @@ bool MediaCodecVideoDecoder::CreateCodec(
       break;
   }
   AMediaCodec* codec = nullptr;
+  std::string selected_name;
   if (codecs_ == Codecs::kSoftwareOnly) {
     for (const char* name : names) {
       if ((codec = AMediaCodec_createCodecByName(name))) {
+        selected_name = name;
         break;
       }
     }
@@ -337,8 +339,11 @@ bool MediaCodecVideoDecoder::CreateCodec(
     *error = std::string("no MediaCodec decoder for ") + mime;
     return false;
   }
-  const std::string codec_name = MediaCodecName(codec);
-  hardware_ = !IsSoftwareCodec(codec_name);
+  std::string codec_name = MediaCodecName(codec);
+  if (codec_name.empty()) {
+    codec_name = selected_name;
+  }
+  hardware_ = codecs_ != Codecs::kSoftwareOnly && !IsSoftwareCodec(codec_name);
   if (!hardware_ && codecs_ == Codecs::kHardwareOnly) {
     AMediaCodec_delete(codec);
     *error =
@@ -409,10 +414,13 @@ bool MediaCodecVideoDecoder::CreateCodec(
     LOGW("%s rejected low latency setup %d: %d", codec_name.c_str(), attempt,
          status);
     AMediaCodec_delete(codec);
-    codec = AMediaCodec_createCodecByName(codec_name.c_str());
+    codec = codec_name.empty()
+                ? AMediaCodec_createDecoderByType(mime)
+                : AMediaCodec_createCodecByName(codec_name.c_str());
     if (!codec) {
       AMediaFormat_delete(format);
-      *error = "cannot create " + codec_name + " again";
+      *error = "cannot create " +
+               (codec_name.empty() ? std::string(mime) : codec_name) + " again";
       return false;
     }
   }

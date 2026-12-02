@@ -7,7 +7,8 @@ Linux. It decodes on the GPU with each platform's own decoders and shows
 frames as Flutter textures, without a copy where the platform allows.
 
 - Hardware decoding: MediaCodec, VideoToolbox, Media Foundation, VAAPI;
-  software when the hardware gives up.
+  falls back to a system software decoder when available (or FFmpeg software
+  decoding on Linux).
 - MP4, Matroska/WebM, MPEG-TS, HLS (adaptive, AES-128, alternate audio
   and subtitles) and DASH (VOD), plus MP3, FLAC, PCM/float WAV, ADTS and
   Ogg (Opus and FLAC everywhere; Vorbis on Android and Linux). Windows
@@ -200,7 +201,9 @@ local FFmpeg instead (such as from `tool/build_ffmpeg.sh`).
 ## License
 
 MIT (with Chromium BSD-3-Clause code in the core). Android, iOS, macOS
-and Windows builds contain no FFmpeg or LGPL code. On Linux, FFmpeg is
+and Windows builds contain no FFmpeg or LGPL code (the Android AAR also
+bundles Android NDK's `libc++_shared.so` under Apache-2.0 with LLVM
+Exceptions). On Linux, FFmpeg is
 LGPL (v2.1 or later, with BSD-2-Clause dav1d), built by this project and
 linked dynamically; each release attaches its source. Apps must ship the
 applicable notices in `core/THIRD_PARTY_NOTICES` of this package, which

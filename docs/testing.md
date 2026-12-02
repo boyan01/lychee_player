@@ -164,16 +164,28 @@ After identifying touched areas with `tool/changes.sh`, run the matching checks:
 
 ## Platform & environment gotchas
 
-- **Prebuilt native artifacts**: `flutter/macos/lychee_player.podspec`,
-  `flutter/ios/lychee_player.podspec`, and `flutter/android/build.gradle` build
-  from source when `core/` exists (`git clone`) and download prebuilt binaries
-  otherwise. After changing C/C++/Swift/Kotlin code, delete the `.prebuilt`
-  stamp (`flutter/macos/.prebuilt`, `flutter/ios/.prebuilt`, or
-  `flutter/android/.prebuilt`) or run `tool/build_apple.sh` /
-  `tool/build_android.sh` so the plugin does not keep stale binaries.
+- **Prebuilt native artifacts**:
+  - **Apple** (`flutter/darwin/lychee_player.podspec` and
+    `flutter/darwin/lychee_player/Package.swift`): uses the local
+    `flutter/darwin/Frameworks/lychee.xcframework` whenever it exists without a
+    `.prebuilt` marker; otherwise downloads the XCFramework pinned in
+    `flutter/prebuilt.json` into `~/.cache/lychee_player` and unpacks it under
+    `flutter/darwin/Frameworks/prebuilt/`. After changing C/C++/Swift code,
+    rebuild via `tool/release.sh build apple` (or `tool/build_apple.sh`) so
+    Flutter does not test a stale framework.
+  - **Android** (`flutter/android/build.gradle.kts`): uses the local Maven
+    repository `sdk/android/build/repo` when it contains both the AAR and POM
+    for the exact version in `flutter/pubspec.yaml`; otherwise downloads the
+    AAR pinned in `flutter/prebuilt.json` into `~/.cache/lychee_player/<tag>/maven`.
+    After changing C/C++/Kotlin code, republish locally via
+    `sdk/android/gradlew -p sdk/android :lychee:publish` (or
+    `tool/release.sh build android`).
+  - **Windows / Linux**: compile `core/` directly from source (Linux downloads
+    the FFmpeg archive pinned in `flutter/prebuilt.json` unless
+    `LYCHEE_FFMPEG_ROOT` is set).
 - **`LYCHEE_PREBUILT_URL`**: must be HTTPS and reachable from the user or CI
   machine; HTTP URLs are rejected by `curl`/`Gradle`.
-- **SwiftPM & CocoaPods**: `flutter/Package.swift` resolves paths via `#filePath`,
+- **SwiftPM & CocoaPods**: `flutter/darwin/lychee_player/Package.swift` resolves paths via `#filePath`,
   so edits require regenerating or clean-building when testing as a package. If
   `flutter/example/macos/Runner.xcodeproj` opens in Xcode, verify the
   `lychee_player` package reference stays wired up cleanly. Run CocoaPods/Xcode

@@ -6,10 +6,11 @@ A cross-platform media player library with native GPU decoding and native
 textures — one C/C++ core underneath a Flutter plugin, a Swift package, an
 Android library, Rust crates and a stable C ABI.
 
-macOS, iOS, Android and Windows builds are **completely FFmpeg-free** (pure
-MIT/BSD), using internal demuxers and each platform's own hardware decoders.
-Linux links LGPL FFmpeg dynamically for additional containers and
-software/VAAPI decoding.
+macOS, iOS, Android and Windows builds are **FFmpeg-free** — project code is
+MIT / BSD-3-Clause (the Android AAR also bundles Android NDK's
+`libc++_shared.so` under Apache-2.0 with LLVM Exceptions) and uses internal
+demuxers with each platform's own decoders. Linux links LGPL FFmpeg
+dynamically for additional containers and software/VAAPI decoding.
 
 ## Packages
 
@@ -43,18 +44,22 @@ For Swift, Android (Kotlin), Rust and C examples, see [docs/native-sdks.md](docs
 | Linux | Ubuntu 22.04 (`x86_64`, `arm64`) | VAAPI | Required (LGPL) |
 
 On macOS, iOS, Android and Windows, the core uses built-in demuxers with each
-platform's own decoders: H.264 and HEVC everywhere, VP8 (Android), VP9 and AV1
-where the system supports them (Windows requires the Microsoft Store video
-extensions for HEVC, VP9 and AV1; Apple requires hardware AV1 such as M3 or A17
-Pro), plus AAC, MP3, Opus, FLAC, ALAC and AC-3 (with Vorbis on Android and WMA
-on Windows). Linux dynamically links LGPL FFmpeg (with dav1d for software AV1)
-for decoding and additional containers.
+platform's own decoders (availability depends on OS and device support): H.264
+and HEVC everywhere; VP8 on Android; VP9 where the system provides a decoder
+(macOS 11+, iOS 26.2+, Android, Windows with the Microsoft Store VP9 extension);
+AV1 where the system provides one (Apple devices with hardware AV1 such as M3
+or A17 Pro, Android system hardware/software AV1 decoders, Windows with the
+Microsoft Store AV1 extension); plus AAC, MP3, Opus, FLAC, ALAC and AC-3 (AC-3
+requires a system decoder and may be absent on some Android devices/emulators;
+Vorbis on Android and Linux; WMA on Windows). Linux dynamically links LGPL
+FFmpeg (with dav1d for software AV1) for decoding and additional containers.
 
 ## Features
 
 - **Hardware decoding**: VideoToolbox (macOS, iOS), MediaCodec (Android),
-  Media Foundation (Windows) and VAAPI (Linux), with automatic software
-  fallback when hardware decoding is unavailable.
+  Media Foundation (Windows) and VAAPI (Linux); falls back to a system
+  software decoder when one is available (on iOS, VideoToolbox selects the
+  implementation; on Linux, falls back to FFmpeg software decoding).
 - **Containers**: MP4, Matroska/WebM, MPEG-TS, FLV (H.264/HEVC/AV1 + AAC,
   including HTTP-FLV live streams), AVI, MPEG-PS, MP3, FLAC, WAV, ADTS and Ogg
   (Opus and FLAC everywhere; Vorbis on Android and Linux), plus ASF (WMV/WMA)
@@ -95,10 +100,11 @@ for decoding and additional containers.
 
 MIT — see [LICENSE](LICENSE).
 
-macOS, iOS, Android and Windows builds contain no FFmpeg or LGPL code (the core
-is MIT with BSD-3-Clause code ported from Chromium). Only Linux builds link
-FFmpeg dynamically under the LGPL (v2.1 or later, with BSD-2-Clause dav1d).
-Apps shipping Lychee Player must include the applicable notices in
-[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES), which the prebuilt core already
-bundles (`lychee.framework` and `META-INF/lychee/THIRD_PARTY_NOTICES` in
-Android APKs).
+macOS, iOS, Android and Windows builds contain no FFmpeg or LGPL code (project
+code is MIT with BSD-3-Clause code ported from Chromium; the Android AAR also
+bundles Android NDK's `libc++_shared.so` under Apache-2.0 with LLVM
+Exceptions). Only Linux builds link FFmpeg dynamically under the LGPL (v2.1 or
+later, with BSD-2-Clause dav1d). Apps shipping Lychee Player must include the
+applicable notices in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES), which the
+prebuilt core already bundles (`lychee.framework` and
+`META-INF/lychee/THIRD_PARTY_NOTICES` in Android APKs).
